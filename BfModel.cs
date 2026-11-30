@@ -1,4 +1,5 @@
 using SonsSdk;
+using Sons.Items.Core;
 using System.IO.Compression;
 using System.Text;
 using UnityEngine;
@@ -149,7 +150,7 @@ public class BfModel
         var e = new Material(eye) { name = "Bigfoot_Eye" };
         if (e.HasProperty("_BaseColorMap")) e.SetTexture("_BaseColorMap", Tex("bf_eye.jpg"));
         e.SetColor("_BaseColor", new Color(1, 0.15f, 0.08f));
-        if (e.HasProperty("_EmissiveColor")) e.SetColor("_EmissiveColor", new Color(1, 0.05f, 0.02f) * 300f);
+        if (e.HasProperty("_EmissiveColor")) { e.EnableKeyword("_EMISSIVE_COLOR"); e.SetColor("_EmissiveColor", new Color(1, 0.05f, 0.02f) * 300f); }
         // Matte, dry fur and skin.
         foreach (var m in new[] { s, h })
         {
@@ -204,6 +205,44 @@ public class BfModel
         Smr.updateWhenOffscreen = true;
         // The model stands 2.45 m in its rest pose.
         Root.transform.localScale = Vector3.one * (height / 2.45f);
+        try { Glow(); } catch (Exception e) { Core.Err(e); }
+    }
+
+    static Material _glow;
+
+    // The lit eye shader cannot glow on its own: each eyeball gets a burning red ball over it, riding the head.
+    void Glow()
+    {
+        var head = Bone("Head");
+        if (!head || _data.Mesh.subMeshCount < 2) return;
+        if (!_glow)
+        {
+            var line = ItemDatabaseManager.ItemById(474)?._heldPrefab?.GetComponent<Sons.Weapon.RangedWeapon>()?._trajectoryPathPrefab?.GetComponent<LineRenderer>();
+            if (!line) return;
+            _glow = new Material(line.sharedMaterial) { name = "Bigfoot_EyeGlow" };
+            _glow.SetTexture("_UnlitColorMap", Texture2D.whiteTexture);
+            _glow.SetColor("_UnlitColor", new Color(9f, 0.35f, 0.12f, 1f));
+            Object.DontDestroyOnLoad(_glow);
+        }
+        // The eyeballs in head space, through the head's bind pose: left of the midline and right of it.
+        var bind = _data.Mesh.bindposes[_idx["Head"]];
+        var verts = _data.Mesh.vertices;
+        var tris = _data.Mesh.GetTriangles(1);
+        foreach (var side in new[] { -1, 1 })
+        {
+            var pts = tris.Distinct().Select(i => verts[i]).Where(v => Mathf.Sign(v.x) == side).ToList();
+            if (pts.Count == 0) continue;
+            var b = new Bounds(pts[0], Vector3.zero);
+            foreach (var v in pts) b.Encapsulate(v);
+            var g = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Object.Destroy(g.GetComponent<Collider>());
+            g.name = "BigfootEyeGlow";
+            g.transform.SetParent(head, false);
+            g.transform.localPosition = bind.MultiplyPoint3x4(b.center);
+            g.transform.localScale = Vector3.one * b.size.magnitude / 1.9f / head.lossyScale.x * Root.transform.lossyScale.x;
+            g.GetComponent<MeshRenderer>().sharedMaterial = _glow;
+            g.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
     }
 
     public Transform Bone(string name) => _idx.TryGetValue(name, out var i) ? Bones[i] : null;

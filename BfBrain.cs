@@ -527,6 +527,8 @@ public static class BfBrain
             B.HeldActor = buddy;
         }
         B.Holding = true;
+        Core.Log($"shield holds {(held.t ? "player " + held.id : buddy ? "companion " + buddy.TypeId : "-")}");
+        var t0 = Time.time;
         BfNet.Fx(BfFx.Hold, 0, 1);
         BfNet.SnapshotNow();
         // Twenty seconds at most; a held player can tear free (the struggle), and dying ends it.
@@ -551,6 +553,7 @@ public static class BfBrain
                     if (other.t && Dist(other.t) < 6.5f && InFront(other.t, 80))
                     {
                         Knock(other.id, Core.Flat(other.t.position - B.Pos).normalized, 4, 20);
+                        Core.Log($"shield swing hits player {other.id}, held one hurt too");
                         if (held.t) BfNet.Fx(BfFx.Strike, held.id, 10);
                         if (buddy) buddy.DamageActor(15, false);
                     }
@@ -560,6 +563,7 @@ public static class BfBrain
             }
             yield return null;
         }
+        Core.Log($"shield ends after {Time.time - t0:0.0} s: {(held.t && _freed.Contains(held.id) ? "broke free" : held.t && Fighting && !Down(held) ? "hurled" : "let go")}");
         if (held.t && !_freed.Contains(held.id) && Fighting) Hurl(held);
         else LetGo(true);
     }

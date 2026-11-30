@@ -33,16 +33,17 @@ public static class Boulders
         {
             foreach (var r in Object.FindObjectsOfType<MeshRenderer>())
             {
-                if (_rock && _earth) break;
+                if (_rock && _earth && _wood) break;
                 var m = r.sharedMaterial;
                 if (!m) continue;
                 var n = m.name.ToLowerInvariant();
                 if (!_rock && (n.Contains("rock") || n.Contains("boulder") || n.Contains("cliff")) && !n.Contains("moss")) _rock = m;
                 else if (!_earth && (n.Contains("dirt") || n.Contains("mud") || n.Contains("soil"))) _earth = m;
+                else if (!_wood && (n.Contains("bark") || n.Contains("log") || n.Contains("trunk")) && !n.Contains("leaf") && !n.Contains("snow")) _wood = m;
             }
         }
         catch (System.Exception e) { Core.Err(e); }
-        Core.Log($"boulder mats rock={(_rock ? _rock.name : "none")} earth={(_earth ? _earth.name : "none")}");
+        Core.Log($"boulder mats rock={(_rock ? _rock.name : "none")} earth={(_earth ? _earth.name : "none")} wood={(_wood ? _wood.name : "none")}");
     }
 
     static Material Tinted(Material src, Color c)
@@ -50,7 +51,7 @@ public static class Boulders
         var m = src ? new Material(src) : null;
         if (!m)
         {
-            var any = LocalPlayer.Transform.GetComponentInChildren<Renderer>(true)?.sharedMaterial;
+            var any = _rock ? _rock : _earth;
             if (!any) return null;
             m = new Material(any);
             if (m.HasProperty("_BaseColorMap")) m.SetTexture("_BaseColorMap", null);

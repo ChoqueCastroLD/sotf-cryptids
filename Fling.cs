@@ -18,7 +18,7 @@ public static class Fling
     {
         if (!LocalPlayer.Transform || Dread.Down) return;
         var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
-        Core.Log($"knocked down yaw={yaw:0} dmg={damage}");
+        Core.Log($"knocked down yaw={yaw:0} dmg={damage} dist={Reach(dir, dist):0.0}/{dist:0.0} m {HitName(dir, dist)}");
         Down(damage);
         LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 1f);
         Audio.Play(Audio.Thump, 1f);
@@ -61,7 +61,7 @@ public static class Fling
         var best = dist;
         foreach (var h in Physics.RaycastAll(from, dir, dist + 0.4f, ~0, QueryTriggerInteraction.Ignore))
             // The flight follows the ground, so a slope is not a wall either.
-            if (h.transform.root != me && h.transform.root != bf && !h.collider.name.Contains("Terrain") && h.distance - 0.5f < best) best = Mathf.Max(0, h.distance - 0.5f);
+            if (h.transform.root != me && h.transform.root != bf && !h.collider.name.Contains("Terrain") && !h.transform.root.name.StartsWith("Cryptids") && h.distance - 0.5f < best) best = Mathf.Max(0, h.distance - 0.5f);
         return best;
     }
 
@@ -70,7 +70,7 @@ public static class Fling
         var from = LocalPlayer.Transform.position + Vector3.up;
         var me = LocalPlayer.Transform.root;
         var bf = Bigfoot.Local != null && Bigfoot.Local.A ? Bigfoot.Local.A.transform.root : null;
-        var hits = Physics.RaycastAll(from, dir, dist, ~0, QueryTriggerInteraction.Ignore).Where(h => h.transform.root != me && h.transform.root != bf && !h.collider.name.Contains("Terrain")).OrderBy(h => h.distance).ToArray();
+        var hits = Physics.RaycastAll(from, dir, dist, ~0, QueryTriggerInteraction.Ignore).Where(h => h.transform.root != me && h.transform.root != bf && !h.collider.name.Contains("Terrain") && !h.transform.root.name.StartsWith("Cryptids")).OrderBy(h => h.distance).ToArray();
         return hits.Length > 0 ? hits[0].collider.name + "@" + hits[0].distance.ToString("0.0") : "-";
     }
 
