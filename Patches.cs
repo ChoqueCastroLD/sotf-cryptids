@@ -23,12 +23,14 @@ static class OnlyPlayersHurt
     static bool Prefix(VailActor __instance, MonoBehaviourStimuli sourceStimuli, bool fromPlayer, bool fromPlayerTrap, ref float damage)
     {
         if (!Core.Held.Contains(__instance.Pointer)) return true;
+        // The Bigfoot only answers to the players: his own falling trees and thrown rocks don't hurt him.
+        if (!fromPlayer && !fromPlayerTrap && Bigfoot.Local != null && Bigfoot.Local.Ptr == __instance.Pointer) return false;
         if (!fromPlayer && !fromPlayerTrap)
         {
             var by = sourceStimuli ? sourceStimuli.ParentActor : null;
             if (by && !Core.Held.Contains(by.Pointer)) return false;
         }
-        if (Brain.Absorb(__instance, damage)) damage = 0;
+        if (Brain.Absorb(__instance, damage) || BfBrain.Absorb(__instance, damage)) damage = 0;
         return true;
     }
 }

@@ -94,6 +94,7 @@ public static class Dread
         Seeing = false;
         LookTime = SeenFor = 0;
         GazeStart = GazeEnd = _grabEnd = -1;
+        _disarmed = false;
         _level = _burst = 0;
         _sentSeeing = false;
         _flashEnd = -1;
@@ -107,6 +108,7 @@ public static class Dread
         if (!_root) return;
         _level = _burst = 0;
         _grabEnd = -1;
+        Disarm(false);
         _noise.color = _vignette.color = new Color(1, 1, 1, 0);
         if (_qte) { _shown = 0; _qte.localScale = Vector3.zero; }
         Audio.Static.Set(0, 3f);
@@ -190,13 +192,20 @@ public static class Dread
         }
         if (Time.time < _flashEnd) target = 1.2f;
         // Dying ends the grab at once, so the respawn is never dragged back to his hand.
-        if (_grabEnd >= 0 && (LocalPlayer.Vitals.GetHealth() <= 0 || Down || s == null || !s.Alive)) { StillBody(); _grabEnd = -1; }
+        if (_grabEnd >= 0 && (LocalPlayer.Vitals.GetHealth() <= 0 || Down || (s == null || !s.Alive) && (Bigfoot.Local == null || !Bigfoot.Local.Alive))) { StillBody(); _grabEnd = -1; }
         Struggle();
+        Disarm(Time.time < _grabEnd);
         if (Time.time < _grabEnd)
         {
             target = 0.95f;
             Hurt(_grabDps * dt);
+            // Hanging from his hand wears you out: stamina bleeds away the longer it lasts.
+            // The game refills stamina every frame: a ceiling that only falls keeps it going down.
+            if (_stamCap < 0) _stamCap = LocalPlayer.Vitals.GetStamina();
+            _stamCap = Mathf.Max(0, _stamCap - 9 * dt);
+            if (LocalPlayer.Vitals.GetStamina() > _stamCap) LocalPlayer.Vitals.SetStamina(_stamCap);
         }
+        else _stamCap = -1;
         // His native blows hit for ~45: soften any big sudden loss while he is on top of us.
         var hp = LocalPlayer.Vitals.GetHealth();
         if (visible && dist < 5 && hp > 0 && !Down && _lastHp - hp > 14 && Time.time >= _grabEnd) LocalPlayer.Vitals.SetHealth(hp + (_lastHp - hp) * 0.7f);
@@ -279,6 +288,33 @@ public static class Dread
         GrabHand = hand;
         Burst(1);
         Audio.Play(Audio.Sting, 1f);
+    }
+
+    static bool _disarmed;
+    static float _stamCap = -1;
+
+    // Held by him: hands empty, no swinging, no items, no inventory. What you held comes back when you get free.
+    static void Disarm(bool on)
+    {
+        var inv = LocalPlayer.Inventory;
+        if (!inv) return;
+        if (on && inv.RightHandItem != null) inv.StashRightHandItem(false, false, true);
+        if (on == _disarmed) return;
+        _disarmed = on;
+        if (on)
+        {
+            inv.StashHeldItems(true, true);
+            inv.LockEquipmentSlot(Sons.Items.Core.EquipmentSlot.RightHand);
+            inv.LockEquipmentSlot(Sons.Items.Core.EquipmentSlot.LeftHand);
+            inv.BlockTogglingInventory = true;
+        }
+        else
+        {
+            inv.UnlockEquipmentSlot(Sons.Items.Core.EquipmentSlot.RightHand);
+            inv.UnlockEquipmentSlot(Sons.Items.Core.EquipmentSlot.LeftHand);
+            inv.BlockTogglingInventory = false;
+            if (LocalPlayer.Vitals.GetHealth() > 0) inv.EquipPreviouslyHeldItems();
+        }
     }
 
     static Rigidbody _body;

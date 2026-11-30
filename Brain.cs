@@ -1038,14 +1038,6 @@ public static class Brain
                 nextAttack = Time.time + 1;
                 continue;
             }
-            if (Phase == 2 && Time.time >= nextCharge && d > 8 && !Limping)
-            {
-                yield return Charge(t);
-                nextCharge = Time.time + Random.Range(18f, 28f);
-                nextBlink = Time.time + 2;
-                nextAttack = Time.time + 1;
-                continue;
-            }
             if (_force == 4)
             {
                 _force = 0;
@@ -1132,12 +1124,23 @@ public static class Brain
         if (S != null && S.A && !S.A.IsDead()) S.An.SetFloat("Speed", 0);
     }
 
+    // He never runs: a slow walk straight at them, the same pace in every phase.
+    // Close in, he turns on the spot to face them before stepping again, so he can't orbit them.
     static void Chase(Transform t, float d)
     {
-        var want = Face(S.Pos, t.position);
-        if (Quaternion.Angle(S.A.transform.rotation, want) > 50) S.Place(S.Pos, Quaternion.RotateTowards(S.A.transform.rotation, want, 12), true);
-        S.A._goalRotation = want;
-        S.An.SetFloat("Speed", d < 2.4f * K ? 0f : d < 3.5f || Limping ? 0.3f : Phase == 1 ? 0.5f : 1f);
+        S.An.SetFloat("Speed", Step(S.A, t.position, d));
+    }
+
+    static float Step(VailActor a, Vector3 to, float d)
+    {
+        var pos = a.transform.position;
+        var want = Face(pos, to);
+        var ang = Quaternion.Angle(a.transform.rotation, want);
+        a._goalRotation = want;
+        var close = d < 6 * K;
+        if (ang > 50 || close && ang > 4) a.SetPositionAndRotation(pos, Quaternion.RotateTowards(a.transform.rotation, want, close ? 400 * Time.deltaTime : 12), true);
+        if (d < 2.4f * K || close && ang > 30) return 0;
+        return d < 3.5f * K || Limping ? 0.3f : 0.5f;
     }
 
     static float Yaw(Vector3 dir) { var y = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg; return y < 0 ? y + 360 : y; }
@@ -1383,17 +1386,15 @@ public static class Brain
                 var t = c.T.t;
                 var pos = c.A.transform.position;
                 var d = Vector3.Distance(pos, t.position);
-                var want = Face(pos, t.position);
-                c.A._goalRotation = want;
-                if (Quaternion.Angle(c.A.transform.rotation, want) > 50) c.A.SetPositionAndRotation(pos, Quaternion.RotateTowards(c.A.transform.rotation, want, 12), true);
                 var an = c.A.GetAnimator();
+                var pace = Step(c.A, t.position, d);
                 if (d <= 2.9f * K && Time.time >= c.NextAtk)
                 {
                     c.NextAtk = Time.time + 2.4f;
                     var cc = c;
                     Core.Coro(CopyAttack(cc), () => Core.InGame && cc.A && !cc.A.IsDead()).RunCoro();
                 }
-                else if (Time.time >= c.NextAtk - 1.4f) an.SetFloat("Speed", d < 2.4f * K ? 0f : 0.5f);
+                else if (Time.time >= c.NextAtk - 1.4f) an.SetFloat("Speed", pace);
             }
             yield return null;
         }

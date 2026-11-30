@@ -1,0 +1,811 @@
+using System.Collections;
+using RedLoader;
+using Sons.Ai.Vail;
+using SonsSdk;
+using TheForest.Utils;
+using UnityEngine;
+using Random = UnityEngine.Random;
+
+namespace Cryptids;
+
+// Host only: what the Bigfoot does.
+// Twelve blows on his lair tree bring it down, and he comes out of the forest 30 m away, circling in.
+// Then rounds, one after another, until he falls or they run:
+//   stalk   - he melts into the trees, waits for someone to look away, and tears into them;
+//   barrage - he circles them at a run, hurling rocks, earth, logs and whole trees;
+//   leap    - huge jumps from one player to the next, each landing a small earthquake;
+//   brute   - charges, slams, heavy swipes, a grab and a throw into a tree;
+//   shield  - he lifts someone (a player, or Kelvin/Virginia alone) and fights with them in his fist.
+public static class BfBrain
+{
+    static Bigfoot B => Bigfoot.Local;
+    static Data D => Core.D;
+
+    public const int ChopsToFell = 12;
+    static int _chops;
+    static float _lastChop;
+    static int _gen;
+    static float _hp, _max, _baseHp;
+    static bool _dying, _spawning;
+    static float _nextStagger, _awaySince = -1;
+    static readonly HashSet<ulong> _freed = new();
+    // Whoever hangs from his fist (offline the local player's id is 0, so a flag says whether anyone does).
+    static bool _holdsPlayer;
+    static ulong _heldId;
+
+    static void HoldPlayer(ulong id)
+    {
+        _holdsPlayer = true;
+        _heldId = id;
+        B.HeldPlayer = id;
+    }
+
+    static void DropPlayer()
+    {
+        _holdsPlayer = false;
+        if (B != null) B.HeldPlayer = 0;
+    }
+    static int _force = -1;
+
+    public static float Hp => _hp;
+    public static float Max => _max;
+    static bool Fighting => D.BfStage == BfStage.Fight && B != null && B.Alive && !_dying;
+
+    // ---------------------------------------------------------------- lair
+
+    // A blow on the lair tree (from any machine, counted here).
+    public static void Chop(ulong player)
+    {
+        if (D.BfStage != BfStage.Dormant || _spawning) return;
+        if (Time.time - _lastChop > 120) _chops = 0;
+        _lastChop = Time.time;
+        _chops++;
+        BfNet.Fx(BfFx.Chop, 0, _chops);
+        if (_chops >= ChopsToFell) Wake(player);
+    }
+
+    // The tree goes over and he comes for them.
+    static void Wake(ulong by)
+    {
+        _chops = 0;
+        _spawning = true;
+        D.BfStage = BfStage.Fight;
+        var p = Core.PlayerById(by) ?? LocalPlayer.Transform;
+        var away = Core.Flat(BfLair.Pos - p.position);
+        BfNet.Fx(BfFx.LairFell, 0, away.sqrMagnitude > 0.01f ? Yaw(away) : Random.Range(0, 360f));
+        BfNet.SnapshotNow();
+        var g = ++_gen;
+        Core.Coro(Arrive(g), () => g == _gen && Core.InGame, () => { _spawning = false; }).RunCoro();
+    }
+
+    static IEnumerator Arrive(int g)
+    {
+        yield return new WaitForSeconds(3.5f);
+        var center = Center();
+        var at = Vector3.zero;
+        var found = false;
+        for (var i = 0; i < 24 && !found; i++)
+        {
+            var dir = Quaternion.Euler(0, Random.Range(0, 360f), 0) * Vector3.forward;
+            var q = center + dir * 30;
+            q.y = Core.TerrainY(q);
+            if (!Core.InWater(q)) { at = q; found = true; }
+        }
+        if (!found) { at = center + Vector3.forward * 30; at.y = Core.TerrainY(at); }
+        var a = Spawn(at, Face(at, center));
+        _spawning = false;
+        if (!a) { Core.Log("bigfoot: spawn failed"); D.BfStage = BfStage.Dormant; yield break; }
+        Core.Freeze(a);
+        Bigfoot.Take(a);
+        _baseHp = a.GetHealth();
+        var n = Mathf.Max(1, Core.Players.Count(x => x.t));
+        _max = _hp = 5000f * (1 + 0.6f * (n - 1)) * (1 + 0.25f * D.BfDefeats);
+        _dying = false;
+        _awaySince = -1;
+        BfNet.SnapshotNow();
+        Core.Log($"bigfoot out at {at} hp={_max:0}");
+        Core.Coro(Fight(g), () => g == _gen && Core.InGame && Fighting, Recover).RunCoro();
+    }
+
+    static VailActor Spawn(Vector3 p, Quaternion rot)
+    {
+        var before = VailActorManager.GetActiveActors().ToArray().Where(x => x).Select(x => x.Pointer).ToHashSet();
+        VailWorldSimulation.InstantSpawnActor(VailActorTypeId.HeavyMale, p, rot, State.Default, Sons.Areas.AreaMask.None, 0);
+        return VailActorManager.GetActiveActors().ToArray().Where(x => x && !before.Contains(x.Pointer)).OrderBy(x => Vector3.Distance(x.transform.position, p)).FirstOrDefault();
+    }
+
+    // A round broke on an error: drop whoever he holds and carry on with the next one.
+    static void Recover()
+    {
+        LetGo(false);
+        if (!Fighting) return;
+        var g = _gen;
+        Core.Coro(Fight(g, true), () => g == _gen && Core.InGame && Fighting, Recover).RunCoro();
+    }
+
+    // ---------------------------------------------------------------- host tick
+
+    public static void Tick()
+    {
+        if (D.BfStage == BfStage.Defeated && Core.Hour >= D.BfReturnHour) D.BfStage = BfStage.Dormant;
+        // A reload in the middle of the fight: he is back in his tree.
+        if (D.BfStage == BfStage.Fight && !_spawning && (B == null || !B.A)) { End(); return; }
+        var b = B;
+        if (b == null || !b.A || _dying) return;
+        if (!Core.Held.Contains(b.Ptr)) Core.Freeze(b.A);
+        // The hidden body never really gets hurt: what it loses comes off his own health.
+        var hp = b.A.GetHealth();
+        var full = _baseHp > 1 ? _baseHp : 100;
+        if (hp < full - 0.5f)
+        {
+            b.A.DamageActor(-(full - hp), true);
+            Hit(full - hp);
+        }
+        // Everyone gone (fled, dead, left): he goes back into the forest.
+        var near = Core.Players.Any(p => p.t && Vector3.Distance(p.t.position, b.Pos) < 250);
+        if (near) _awaySince = -1;
+        else if (_awaySince < 0) _awaySince = Time.time;
+        else if (Time.time - _awaySince > 10) { Core.Log("bigfoot: nobody left, back to the forest"); End(); }
+    }
+
+    // A blow that would kill the body outright (explosives, heavy shots) comes straight off his health.
+    public static bool Absorb(VailActor a, float dmg)
+    {
+        if (B == null || !B.A || B.Ptr != a.Pointer || dmg < a.GetHealth() - 1) return false;
+        Hit(dmg);
+        return true;
+    }
+
+    static void Hit(float dmg)
+    {
+        var b = B;
+        if (b == null || D.BfStage != BfStage.Fight || _dying || dmg <= 0) return;
+        // A living shield: whoever hangs from his fist takes it.
+        if (_holdsPlayer) { BfNet.Fx(BfFx.Strike, _heldId, Mathf.Min(dmg, 25)); return; }
+        if (b.HeldActor && !b.HeldActor.IsDead()) { b.HeldActor.DamageActor(Mathf.Min(dmg, 40), false); return; }
+        _hp -= dmg;
+        if (dmg >= 60 && Time.time >= _nextStagger) { _nextStagger = Time.time + 12; _force = 100; }
+        if (_hp <= 0) Die();
+    }
+
+    public static void BreakFree(ulong player) => _freed.Add(player);
+
+    // ---------------------------------------------------------------- the fight
+
+    enum Round { Stalk, Barrage, Leap, Brute, Shield }
+
+    static IEnumerator Fight(int g, bool resumed = false)
+    {
+        if (!resumed)
+        {
+            // Out of the trees: he circles them at a run, closing from 30 m to 14 m, then roars.
+            yield return Circle(30, 14, 7, 11, null);
+            yield return Roar();
+        }
+        var last = (Round)(-1);
+        var count = 0;
+        while (Fighting)
+        {
+            var r = PickRound(last);
+            if (_force >= 0 && _force < 100) { r = (Round)_force; _force = -1; }
+            last = r;
+            Core.Log($"bigfoot round {r} hp={_hp:0}/{_max:0}");
+            switch (r)
+            {
+                case Round.Stalk: yield return Stalk(); break;
+                case Round.Barrage: yield return Barrage(); break;
+                case Round.Leap: yield return Leap(); break;
+                case Round.Brute: yield return Brute(); break;
+                case Round.Shield: yield return Shield(); break;
+            }
+            if (!Fighting) yield break;
+            yield return Pressure(Random.Range(3f, 5f));
+            if (++count % 2 == 0) yield return Roar();
+        }
+    }
+
+    static Round PickRound(Round last)
+    {
+        var all = new List<Round> { Round.Stalk, Round.Barrage, Round.Leap, Round.Brute, Round.Brute, Round.Shield };
+        if (Solo && !Companion(35)) all.Remove(Round.Shield);
+        all.RemoveAll(x => x == last);
+        return all[Random.Range(0, all.Count)];
+    }
+
+    // Between rounds: he walks straight at the nearest one and swings.
+    static IEnumerator Pressure(float secs)
+    {
+        var until = Time.time + secs;
+        while (Fighting && Time.time < until)
+        {
+            if (Stagger()) yield return Staggered();
+            var t = Target();
+            if (!t.t) { yield return new WaitForSeconds(0.5f); continue; }
+            var d = Dist(t.t);
+            if (d < 5.5f)
+            {
+                yield return Swipe(t, Random.value < 0.5f ? BfAnim.SwipeL : BfAnim.SwipeR, 14, 0);
+                // A beat between swipes: room to dodge or hit back.
+                var rest = Time.time + Random.Range(0.8f, 1.5f);
+                while (Fighting && Time.time < rest) { if (t.t) Face(t.t.position, false); yield return null; }
+                continue;
+            }
+            Step(t.t.position, d > 15 ? 10 : 5);
+            yield return null;
+        }
+    }
+
+    // ---- stalk: gone into the trees, then out of nowhere on someone who is not looking.
+    static IEnumerator Stalk()
+    {
+        var times = Random.Range(2, 4);
+        for (var i = 0; i < times && Fighting; i++)
+        {
+            var center = Center();
+            // Back into the forest, 45 m off.
+            var away = Core.Flat(B.Pos - center);
+            if (away.sqrMagnitude < 1) away = Vector3.forward;
+            var hide = center + away.normalized * 45;
+            var until = Time.time + 5;
+            while (Fighting && Time.time < until && Core.Flat(hide - B.Pos).magnitude > 2) { Step(hide, 12); yield return null; }
+            // Prowling around them, slowly, until someone turns their back.
+            (ulong id, Transform t) prey = default;
+            var yaw = Yaw(Core.Flat(B.Pos - center));
+            until = Time.time + Random.Range(6f, 12f);
+            while (Fighting && Time.time < until)
+            {
+                center = Center();
+                yaw += 9 * Time.deltaTime;
+                var spot = center + Quaternion.Euler(0, yaw, 0) * Vector3.forward * 42;
+                Step(spot, 4);
+                prey = Up().Where(p => Vector3.Angle(Core.Facing(p.t), Core.Flat(B.Pos - p.t.position)) > 110).OrderBy(_ => Random.value).FirstOrDefault();
+                if (prey.t) break;
+                yield return null;
+            }
+            if (!Fighting) yield break;
+            if (!prey.t) prey = Target();
+            if (!prey.t) continue;
+            // The rush.
+            var rush = Time.time + 5;
+            while (Fighting && prey.t && Time.time < rush && Dist(prey.t) > 4.5f) { Step(prey.t.position, 17); yield return null; }
+            if (!Fighting || !prey.t || Dist(prey.t) > 6) continue;
+            yield return Savage(prey, Random.Range(4, 7));
+            // And gone again, at a run, throwing whatever dead thing he finds at them.
+            yield return Circle(Dist(prey.t) + 20, 38, 3, 12, null);
+            if (Fighting && Random.value < 0.7f) yield return ThrowAt(Target(), Random.value < 0.5f ? Chunk.Deer : Chunk.Cannibal);
+        }
+    }
+
+    // 4-6 feral blows on one player, following them as they stagger back.
+    static IEnumerator Savage((ulong id, Transform t) p, int hits)
+    {
+        Face(p.t.position, true);
+        Anim(BfAnim.Combo);
+        var len = Bigfoot.Length(BfAnim.Combo);
+        var start = Time.time;
+        var done = 0;
+        while (Fighting && Time.time - start < len && done < hits)
+        {
+            var k = (Time.time - start) / len;
+            if (p.t)
+            {
+                Face(p.t.position, false);
+                if (Dist(p.t) > 3.5f) Step(p.t.position, 4, false);
+            }
+            if (k >= 0.15f + 0.7f * done / hits)
+            {
+                done++;
+                foreach (var q in Up()) if (Dist(q.t) < 5.5f && InFront(q.t, 80)) BfNet.Fx(BfFx.Strike, q.id, 9);
+            }
+            yield return null;
+        }
+        while (Fighting && Time.time - start < len) yield return null;
+    }
+
+    // ---- barrage: he runs a wide circle and throws at them, never letting anyone hide.
+    static IEnumerator Barrage()
+    {
+        var throws = Random.Range(5, 8);
+        var yaw = Yaw(Core.Flat(B.Pos - Center()));
+        var dirSign = Random.value < 0.5f ? 1 : -1;
+        for (var i = 0; i < throws && Fighting; i++)
+        {
+            var run = Time.time + 2.2f;
+            while (Fighting && Time.time < run)
+            {
+                yaw += dirSign * 30 * Time.deltaTime;
+                Step(Center() + Quaternion.Euler(0, yaw, 0) * Vector3.forward * 24, 11);
+                yield return null;
+            }
+            var t = Up().OrderBy(_ => Random.value).FirstOrDefault();
+            if (!t.t) continue;
+            var kind = (Chunk)Random.Range(0, 4);
+            yield return ThrowAt(t, kind);
+        }
+    }
+
+    // Picks it up (or tears it out of the ground) and hurls it where they will be.
+    static IEnumerator ThrowAt((ulong id, Transform t) p, Chunk kind)
+    {
+        if (!p.t) yield break;
+        Face(p.t.position, true);
+        var heavy = kind is Chunk.Tree or Chunk.Log;
+        var anim = heavy ? BfAnim.Lift : kind is Chunk.Rock ? BfAnim.Hurl : BfAnim.Toss;
+        Anim(anim);
+        var len = Bigfoot.Length(anim);
+        var release = Mathf.Clamp(len * 0.5f, 0.5f, 1.6f);
+        var t0 = Time.time;
+        while (Fighting && Time.time - t0 < release) { if (p.t) Face(p.t.position, false); yield return null; }
+        if (!Fighting || !p.t) yield break;
+        var d = Dist(p.t);
+        var secs = Mathf.Clamp(d / 24f, 0.7f, 2.2f);
+        // Leads them a little: where they are heading, not where they stood.
+        var lead = p.id == Net.Me && LocalPlayer.FpCharacter && LocalPlayer.FpCharacter.GetComponent<Rigidbody>() is { } rb ? Core.Flat(rb.velocity) * secs * 0.5f : Vector3.zero;
+        var to = p.t.position + lead;
+        BfNet.Fx(BfFx.Throw, Trees.Pack(to), (int)kind * 100 + Mathf.RoundToInt(secs * 10));
+        while (Fighting && Time.time - t0 < len) yield return null;
+    }
+
+    // ---- leap: big high jumps from one player to the next; every landing knocks down whoever is close.
+    static IEnumerator Leap()
+    {
+        var jumps = Random.Range(3, 5);
+        for (var i = 0; i < jumps && Fighting; i++)
+        {
+            var t = Up().OrderBy(_ => Random.value).FirstOrDefault();
+            if (!t.t) yield break;
+            Face(t.t.position, true);
+            Anim(BfAnim.JumpUp);
+            yield return new WaitForSeconds(Mathf.Min(0.5f, Bigfoot.Length(BfAnim.JumpUp) * 0.6f));
+            if (!Fighting || !t.t) yield break;
+            var from = B.Pos;
+            var to = t.t.position + Core.Flat(from - t.t.position).normalized * 1.5f;
+            to.y = Core.TerrainY(to);
+            const float flight = 1.4f, peak = 14f;
+            Anim(BfAnim.JumpLoop, true);
+            var rot = Face(from, to);
+            for (var k = 0f; k < 1 && Fighting; k += Time.deltaTime / flight)
+            {
+                var p = Vector3.Lerp(from, to, k) + Vector3.up * (4 * peak * k * (1 - k));
+                B.A.SetPositionAndRotation(p, rot, true);
+                yield return null;
+            }
+            if (!Fighting) yield break;
+            B.A.SetPositionAndRotation(to, rot, true);
+            Anim(BfAnim.Land);
+            BfNet.Fx(BfFx.Quake, Trees.Pack(to), 5 * 1000 + 20);
+            SmashAround(to, 4);
+            yield return new WaitForSeconds(Mathf.Clamp(Bigfoot.Length(BfAnim.Land) * 0.6f, 0.6f, 1.4f));
+        }
+    }
+
+    // ---- brute: up close and heavy.
+    static IEnumerator Brute()
+    {
+        var moves = Random.Range(3, 5);
+        for (var i = 0; i < moves && Fighting; i++)
+        {
+            var t = Target();
+            if (!t.t) yield break;
+            var d = Dist(t.t);
+            var pick = Random.value;
+            if (d > 12 && pick < 0.5f) { yield return Charge(t); continue; }
+            // Walk up to them first.
+            var walk = Time.time + 4;
+            while (Fighting && t.t && Dist(t.t) > 5 && Time.time < walk) { Step(t.t.position, 9); yield return null; }
+            if (!Fighting || !t.t) yield break;
+            if (pick < 0.3f) yield return Swipe(t, BfAnim.Heavy, 30, 5);
+            else if (pick < 0.55f) yield return Slam();
+            else if (pick < 0.8f) yield return GrabThrow(t);
+            else yield return Savage(t, Random.Range(3, 5));
+        }
+    }
+
+    // He lowers his head and runs through where they stand. Trees in the way snap.
+    static IEnumerator Charge((ulong id, Transform t) p)
+    {
+        yield return Roar(0.6f);
+        if (!Fighting || !p.t) yield break;
+        var dir = Core.Flat(p.t.position - B.Pos).normalized;
+        var end = p.t.position + dir * 10;
+        var hit = new HashSet<ulong>();
+        var until = Time.time + 3.5f;
+        while (Fighting && Time.time < until && Core.Flat(end - B.Pos).magnitude > 1)
+        {
+            if (!Step(B.Pos + dir * 5, 16)) break;
+            foreach (var q in Up())
+            {
+                if (hit.Contains(q.id) || Core.Flat(q.t.position - B.Pos).magnitude > 3.5f) continue;
+                hit.Add(q.id);
+                Knock(q.id, dir, 5, 25);
+            }
+            yield return null;
+        }
+    }
+
+    // A one-arm blow. heavy: slow, knocks flat and shoves (5 m).
+    static IEnumerator Swipe((ulong id, Transform t) p, BfAnim anim, int damage, float shove)
+    {
+        if (p.t) Face(p.t.position, true);
+        Anim(anim);
+        var len = Bigfoot.Length(anim);
+        var at = len * (anim == BfAnim.Heavy ? 0.5f : 0.4f);
+        var t0 = Time.time;
+        while (Fighting && Time.time - t0 < at) { if (p.t && Time.time - t0 < at * 0.6f) Face(p.t.position, false); yield return null; }
+        if (!Fighting) yield break;
+        foreach (var q in Up())
+        {
+            if (Dist(q.t) > (anim == BfAnim.Heavy ? 6.5f : 5.5f) || !InFront(q.t, 70)) continue;
+            if (shove > 0) Knock(q.id, Core.Flat(q.t.position - B.Pos).normalized, shove, damage);
+            else BfNet.Fx(BfFx.Strike, q.id, damage);
+        }
+        if (anim == BfAnim.Heavy) SmashAround(B.Pos + B.A.transform.forward * 4, 3);
+        while (Fighting && Time.time - t0 < len) yield return null;
+    }
+
+    // Both fists into the ground: a quake, everyone close goes down.
+    static IEnumerator Slam()
+    {
+        Anim(BfAnim.Slam);
+        var len = Bigfoot.Length(BfAnim.Slam);
+        yield return new WaitForSeconds(len * 0.45f);
+        if (!Fighting) yield break;
+        var at = B.Pos + B.A.transform.forward * 2.5f;
+        BfNet.Fx(BfFx.Quake, Trees.Pack(at), 8 * 1000 + 22);
+        yield return new WaitForSeconds(len * 0.55f);
+    }
+
+    // Grabs one and throws them into the nearest tree (or a long way, if there is none).
+    static IEnumerator GrabThrow((ulong id, Transform t) p)
+    {
+        Face(p.t.position, true);
+        Anim(BfAnim.Lift);
+        yield return new WaitForSeconds(0.45f);
+        if (!Fighting || !p.t || Dist(p.t) > 6.5f || Down(p)) yield break;
+        HoldPlayer(p.id);
+        BfNet.Fx(BfFx.Hold, 0, 1);
+        BfNet.Fx(BfFx.Grab, p.id, 3 * 100 + 4);
+        BfNet.SnapshotNow();
+        yield return new WaitForSeconds(1.3f);
+        if (B == null) yield break;
+        Hurl(p);
+    }
+
+    // He lets go with a throw: into a tree 8-22 m away if there is one, else far along his facing.
+    static void Hurl((ulong id, Transform t) p)
+    {
+        if (B == null) return;
+        Anim(BfAnim.Hurl);
+        var from = p.t ? p.t.position : B.Pos;
+        var tree = Trees.Around(from, 22).Where(x => x && Core.Flat(x.position - from).magnitude > 8).OrderBy(x => Vector3.Angle(B.A.transform.forward, Core.Flat(x.position - B.Pos))).FirstOrDefault();
+        var to = tree ? tree.position : from + B.A.transform.forward * 16;
+        var rel = Core.Flat(to - from) * 10;
+        var x = Mathf.Clamp(Mathf.RoundToInt(rel.x) + 250, 0, 499);
+        var z = Mathf.Clamp(Mathf.RoundToInt(rel.z) + 250, 0, 499);
+        BfNet.Fx(BfFx.Hurl, p.id, x * 1000 + z);
+        DropPlayer();
+        BfNet.Fx(BfFx.Hold, 0, 0);
+        BfNet.SnapshotNow();
+    }
+
+    // ---- shield: someone in his fist while he fights.
+    static IEnumerator Shield()
+    {
+        _freed.Clear();
+        (ulong id, Transform t) held = default;
+        VailActor buddy = null;
+        if (!Solo)
+        {
+            held = Target();
+            if (!held.t) yield break;
+            var walk = Time.time + 5;
+            while (Fighting && held.t && Dist(held.t) > 5 && Time.time < walk) { Step(held.t.position, 11); yield return null; }
+            if (!Fighting || !held.t || Dist(held.t) > 6.5f || Down(held)) yield break;
+            Face(held.t.position, true);
+            Anim(BfAnim.Lift);
+            yield return new WaitForSeconds(0.45f);
+            if (!Fighting || !held.t || Dist(held.t) > 7) yield break;
+            HoldPlayer(held.id);
+            BfNet.Fx(BfFx.Grab, held.id, 20 * 100 + 1);
+        }
+        else
+        {
+            buddy = Companion(35);
+            if (!buddy) yield break;
+            var walk = Time.time + 6;
+            while (Fighting && buddy && Vector3.Distance(buddy.transform.position, B.Pos) > 5 && Time.time < walk) { Step(buddy.transform.position, 11); yield return null; }
+            if (!Fighting || !buddy || buddy.IsDead() || Vector3.Distance(buddy.transform.position, B.Pos) > 7) yield break;
+            Face(buddy.transform.position, true);
+            Anim(BfAnim.Lift);
+            yield return new WaitForSeconds(0.45f);
+            if (!Fighting || !buddy) yield break;
+            Core.Freeze(buddy);
+            B.HeldActor = buddy;
+        }
+        B.Holding = true;
+        BfNet.Fx(BfFx.Hold, 0, 1);
+        BfNet.SnapshotNow();
+        // Twenty seconds at most; a held player can tear free (the struggle), and dying ends it.
+        var until = Time.time + 20;
+        var nextSwing = Time.time + 2;
+        while (Fighting && Time.time < until)
+        {
+            if (held.t && (_freed.Contains(held.id) || Down(held))) break;
+            if (buddy && buddy.IsDead()) break;
+            // He walks to someone else and beats them with the body in his hand: both get hurt.
+            var other = Up().OrderBy(p => Dist(p.t)).FirstOrDefault();
+            if (other.t)
+            {
+                if (Dist(other.t) > 5.5f) Step(other.t.position, 7);
+                else if (Time.time >= nextSwing)
+                {
+                    nextSwing = Time.time + 4f;
+                    Face(other.t.position, true);
+                    Anim(BfAnim.HoldSwing);
+                    yield return new WaitForSeconds(Bigfoot.Length(BfAnim.HoldSwing) * 0.45f);
+                    if (!Fighting) break;
+                    if (other.t && Dist(other.t) < 6.5f && InFront(other.t, 80))
+                    {
+                        Knock(other.id, Core.Flat(other.t.position - B.Pos).normalized, 4, 20);
+                        if (held.t) BfNet.Fx(BfFx.Strike, held.id, 10);
+                        if (buddy) buddy.DamageActor(15, false);
+                    }
+                    continue;
+                }
+                else Face(other.t.position, false);
+            }
+            yield return null;
+        }
+        if (held.t && !_freed.Contains(held.id) && Fighting) Hurl(held);
+        else LetGo(true);
+    }
+
+    // Whoever he holds drops where they are.
+    static void LetGo(bool anim)
+    {
+        var b = B;
+        if (b == null) return;
+        if (_holdsPlayer) BfNet.Fx(BfFx.Release, _heldId, 0);
+        _holdsPlayer = false;
+        if (b.HeldActor)
+        {
+            var a = b.HeldActor;
+            var p = b.Pos + b.A.transform.forward * 3;
+            p.y = Core.TerrainY(p);
+            a.SetPositionAndRotation(p, a.transform.rotation, true);
+            Core.Relax(a);
+        }
+        b.HeldPlayer = 0;
+        b.HeldActor = null;
+        if (b.Holding) BfNet.Fx(BfFx.Hold, 0, 0);
+        if (anim && Fighting) Anim(BfAnim.Stagger);
+        BfNet.SnapshotNow();
+    }
+
+    // Kelvin or Virginia close to him (or to the player).
+    static VailActor Companion(float r)
+    {
+        if (B == null) return null;
+        foreach (var a in VailActorManager.GetActiveActors().ToArray())
+        {
+            if (!a || a.IsDead() || a.TypeId is not (VailActorTypeId.Robby or VailActorTypeId.Virginia)) continue;
+            if (Vector3.Distance(a.transform.position, B.Pos) < r || LocalPlayer.Transform && Vector3.Distance(a.transform.position, LocalPlayer.Transform.position) < r) return a;
+        }
+        return null;
+    }
+
+    // ---- roar: everything else goes quiet within 100 m.
+    static IEnumerator Roar(float frac = 1)
+    {
+        Anim(BfAnim.Roar);
+        BfNet.Fx(BfFx.Roar, 0, 0);
+        yield return new WaitForSeconds(Bigfoot.Length(BfAnim.Roar) * frac);
+    }
+
+    // A big hit makes him rock back for a moment.
+    static bool Stagger() => _force == 100;
+
+    static IEnumerator Staggered()
+    {
+        _force = -1;
+        LetGo(false);
+        Anim(BfAnim.Stagger);
+        BfNet.Fx(BfFx.Stagger, 0, 0);
+        yield return new WaitForSeconds(Mathf.Min(2.5f, Bigfoot.Length(BfAnim.Stagger)));
+    }
+
+    // He runs a circle around them from one radius to another.
+    static IEnumerator Circle(float r0, float r1, float secs, float speed, Func<bool> stop)
+    {
+        var yaw = Yaw(Core.Flat(B.Pos - Center()));
+        var sign = Random.value < 0.5f ? 1 : -1;
+        var t0 = Time.time;
+        while (Fighting && Time.time - t0 < secs && (stop == null || !stop()))
+        {
+            var k = (Time.time - t0) / secs;
+            var r = Mathf.Lerp(r0, r1, k);
+            yaw += sign * speed / Mathf.Max(r, 5) * Mathf.Rad2Deg * Time.deltaTime;
+            Step(Center() + Quaternion.Euler(0, yaw, 0) * Vector3.forward * r, speed);
+            yield return null;
+        }
+    }
+
+    // ---------------------------------------------------------------- death and leaving
+
+    static void Die()
+    {
+        if (_dying) return;
+        _dying = true;
+        LetGo(false);
+        Anim(BfAnim.Die);
+        BfNet.Fx(BfFx.Death, 0, 0);
+        D.BfStage = BfStage.Defeated;
+        D.BfDefeats++;
+        D.BfReturnHour = Core.Hour + 72;
+        BfNet.SnapshotNow();
+        Core.Log("bigfoot defeated");
+        var g = ++_gen;
+        var a = B.A;
+        Core.Coro(Remove(a, 45), () => Core.InGame).RunCoro();
+    }
+
+    static IEnumerator Remove(VailActor a, float after)
+    {
+        yield return new WaitForSeconds(after);
+        if (B != null && B.A && a && B.Ptr == a.Pointer) Bigfoot.Drop();
+        if (a) { Core.Held.Remove(a.Pointer); if (!a.IsDead()) VailActorManager.RemoveActor(a); }
+        BfNet.SnapshotNow();
+    }
+
+    // Back into the forest (nobody left, or a reset): the tree stands again.
+    public static void End()
+    {
+        _gen++;
+        LetGo(false);
+        var a = B?.A;
+        Bigfoot.Drop();
+        if (a) { Core.Held.Remove(a.Pointer); if (!a.IsDead()) VailActorManager.RemoveActor(a); }
+        if (D.BfStage == BfStage.Fight) D.BfStage = BfStage.Dormant;
+        _dying = _spawning = false;
+        _chops = 0;
+        _force = -1;
+        BfNet.SnapshotNow();
+    }
+
+    // Leaving the world: nothing of him stays.
+    public static void Clear()
+    {
+        _gen++;
+        _chops = 0;
+        _dying = _spawning = false;
+        _force = -1;
+        _freed.Clear();
+        _holdsPlayer = false;
+        if (D.BfStage == BfStage.Fight) D.BfStage = BfStage.Dormant;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    static bool Solo => Core.Players.Count(p => p.t) <= 1;
+
+    static bool Down((ulong id, Transform t) p) => p.id == Net.Me ? Dread.Down : Brain.ClientDown.Contains(p.id);
+
+    // Players he can go for: on their feet, on land, not the one in his fist.
+    static List<(ulong id, Transform t)> Up() => Core.Players.Where(p => p.t && !Down(p) && !Core.InWater(p.t.position) && !(_holdsPlayer && p.id == _heldId)).ToList();
+
+    static (ulong id, Transform t) Target() => B == null ? default : Up().OrderBy(p => Dist(p.t)).FirstOrDefault();
+
+    static Vector3 Center()
+    {
+        var ps = Core.Players.Where(p => p.t && (B == null || Vector3.Distance(p.t.position, B.Pos) < 200)).ToList();
+        if (ps.Count == 0) return B != null ? B.Pos : LocalPlayer.Transform.position;
+        var c = Vector3.zero;
+        foreach (var p in ps) c += p.t.position;
+        return c / ps.Count;
+    }
+
+    static float Dist(Transform t) => t && B != null ? Core.Flat(t.position - B.Pos).magnitude : 999;
+
+    static bool InFront(Transform t, float ang) => Vector3.Angle(B.A.transform.forward, Core.Flat(t.position - B.Pos)) < ang;
+
+    static float Yaw(Vector3 dir) { var y = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg; return y < 0 ? y + 360 : y; }
+
+    static Quaternion Face(Vector3 from, Vector3 to)
+    {
+        var d = Core.Flat(to - from);
+        return d.sqrMagnitude < 0.001f ? Quaternion.identity : Quaternion.LookRotation(d);
+    }
+
+    // Turns toward a point (at once, or a step at a time).
+    static void Face(Vector3 to, bool now)
+    {
+        if (B == null || !B.A) return;
+        var want = Face(B.Pos, to);
+        var rot = now ? want : Quaternion.RotateTowards(B.A.transform.rotation, want, 240 * Time.deltaTime);
+        B.A.SetPositionAndRotation(B.Pos, rot, true);
+    }
+
+    static float _nextSmash;
+
+    // One frame of walking/running toward a point on the ground. False when water or a cliff stops him.
+    static bool Step(Vector3 to, float speed, bool turn = true)
+    {
+        var b = B;
+        if (b == null || !b.A) return false;
+        var p = b.Pos;
+        var d = Core.Flat(to - p);
+        var dist = d.magnitude;
+        if (dist < 0.3f) return true;
+        var dir = d / dist;
+        var next = p + dir * Mathf.Min(dist, speed * Time.deltaTime);
+        next.y = Core.TerrainY(next);
+        if (Core.InWater(next) || Mathf.Abs(next.y - p.y) > 3) return false;
+        var rot = turn ? Quaternion.RotateTowards(b.A.transform.rotation, Quaternion.LookRotation(dir), 300 * Time.deltaTime) : b.A.transform.rotation;
+        b.A.SetPositionAndRotation(next, rot, true);
+        // Nothing stops him: trees he runs into break and fall.
+        if (speed > 6 && Time.time >= _nextSmash)
+        {
+            _nextSmash = Time.time + 0.25f;
+            if (Physics.SphereCast(next + Vector3.up * 2, 1.2f, dir, out var h, 2.5f, ~0, QueryTriggerInteraction.Ignore) && Trees.TreeOf(h.collider) is { } tree)
+                BfNet.Fx(BfFx.Smash, Trees.Pack(tree.position), Yaw(dir));
+        }
+        return true;
+    }
+
+    // Trees right around a landing or a blow go down.
+    static void SmashAround(Vector3 at, float r)
+    {
+        foreach (var t in Trees.Around(at, r).Where(x => x && Core.Flat(x.position - at).magnitude <= r).Take(3))
+        {
+            var away = Core.Flat(t.position - at);
+            BfNet.Fx(BfFx.Smash, Trees.Pack(t.position), away.sqrMagnitude > 0.01f ? Yaw(away) : Random.Range(0, 360f));
+        }
+    }
+
+    static void Anim(BfAnim a, bool loop = false) => BfNet.Fx(BfFx.Anim, loop ? 1UL : 0UL, (int)a);
+
+    // arg: metres * 100000 + damage * 1000 + heading.
+    static void Knock(ulong id, Vector3 dir, float metres, int damage) =>
+        BfNet.Fx(BfFx.Knock, id, Mathf.RoundToInt(metres) * 100000 + damage * 1000 + Mathf.RoundToInt(Yaw(dir)) % 360);
+
+    // ---------------------------------------------------------------- debug
+
+    public static string Status() => $"bigfoot stage={D.BfStage} chops={_chops}/{ChopsToFell} hp={Mathf.Max(0, _hp):0}/{_max:0} defeats={D.BfDefeats} lair={BfLair.Pos} | {B?.Describe() ?? "no bigfoot"}";
+
+    // Testing: that round now, cutting the current one short.
+    static void Force(Round r)
+    {
+        if (!Fighting) return;
+        LetGo(false);
+        _force = (int)r;
+        var g = ++_gen;
+        Core.Coro(Fight(g, true), () => g == _gen && Core.InGame && Fighting, Recover).RunCoro();
+    }
+
+    public static void Debug(string what)
+    {
+        switch (what)
+        {
+            case "spawn":
+                if (D.BfStage == BfStage.Fight) break;
+                D.BfStage = BfStage.Dormant;
+                Wake(Net.Me);
+                break;
+            case "chop": Chop(Net.Me); break;
+            case "stalk": Force(Round.Stalk); break;
+            case "barrage": Force(Round.Barrage); break;
+            case "leap": Force(Round.Leap); break;
+            case "brute": Force(Round.Brute); break;
+            case "shield": Force(Round.Shield); break;
+            case "roar": if (Fighting) { Anim(BfAnim.Roar); BfNet.Fx(BfFx.Roar, 0, 0); } break;
+            case "low": if (Fighting) _hp = Mathf.Min(_hp, _max * 0.1f); break;
+            case "kill": if (Fighting) Die(); break;
+            case "reset":
+                End();
+                D.BfStage = BfStage.Dormant;
+                D.BfReturnHour = 0;
+                BfNet.SnapshotNow();
+                break;
+        }
+    }
+}

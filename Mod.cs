@@ -58,5 +58,38 @@ public class CryptidsMod : SonsMod, ICustomSaveable<Data>, IOnBeforeLoadSaveRece
     [DebugCommand("cryptids_slender_charge")] static void CCharge(string _) => Run("charge");
     [DebugCommand("cryptids_slender_shield")] static void CShield(string _) => Run("shield");
     [DebugCommand("cryptids_slender_throw")] static void CThrow(string _) => Run("throw");
+    // The Bigfoot: cryptids_bigfoot_spawn, cryptids_bigfoot_chop, cryptids_bigfoot_stalk, ...
+    static void RunBf(string a)
+    {
+        if (a == "lair_location")
+        {
+            var at = BfLair.Pos;
+            var p = at + new Vector3(0, 0, 9);
+            p.y = Core.TerrainY(p) + 0.5f;
+            LocalPlayer.Transform.position = p;
+            return;
+        }
+        if (a != "status")
+        {
+            if (!Core.Host) { Core.Log("only the host can do that"); return; }
+            BfBrain.Debug(a);
+        }
+        Core.Log(Core.Host ? BfBrain.Status() : $"client bigfoot stage={BfNet.Stage} {Bigfoot.Local?.Describe() ?? "no bigfoot"}");
+    }
+
+    [DebugCommand("cryptids_bigfoot_spawn")] static void BSpawn(string _) => RunBf("spawn");
+    [DebugCommand("cryptids_bigfoot_chop")] static void BChop(string _) => RunBf("chop");
+    [DebugCommand("cryptids_bigfoot_stalk")] static void BStalk(string _) => RunBf("stalk");
+    [DebugCommand("cryptids_bigfoot_barrage")] static void BBarrage(string _) => RunBf("barrage");
+    [DebugCommand("cryptids_bigfoot_leap")] static void BLeap(string _) => RunBf("leap");
+    [DebugCommand("cryptids_bigfoot_brute")] static void BBrute(string _) => RunBf("brute");
+    [DebugCommand("cryptids_bigfoot_shield")] static void BShield(string _) => RunBf("shield");
+    [DebugCommand("cryptids_bigfoot_roar")] static void BRoar(string _) => RunBf("roar");
+    [DebugCommand("cryptids_bigfoot_low")] static void BLow(string _) => RunBf("low");
+    [DebugCommand("cryptids_bigfoot_kill")] static void BKill(string _) => RunBf("kill");
+    [DebugCommand("cryptids_bigfoot_reset")] static void BReset(string _) => RunBf("reset");
+    [DebugCommand("cryptids_bigfoot_status")] static void BStatus(string _) => RunBf("status");
+    [DebugCommand("cryptids_bigfoot_lair_location")] static void BLair(string _) => RunBf("lair_location");
+
     [DebugCommand("cryptids_slender_note_location")] static void CNoteLocation(string _) => Run("note_location");
 }

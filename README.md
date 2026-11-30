@@ -1,6 +1,6 @@
 # Cryptids of the Forest
 
-Optional cryptid minibosses for Sons of the Forest, built on the game's own AI, animations, ragdolls and items. The first one is the Slender Man.
+Optional cryptid minibosses for Sons of the Forest, built on the game's own AI, animations, ragdolls and items. Two so far: the Slender Man and the Bigfoot.
 
 ## The Slender Man
 
@@ -33,15 +33,14 @@ At two thirds of his health he collapses. He thrashes on his back, bleeding, whi
 
 ### Phase 2: the boss
 The arm grows back, longer than before. Everything from phase 1 is still there, and he is frantic:
-- His head snaps and twitches, he runs, and his blinks come fast, one after another, from one player to the next.
-- He lifts players by the head, two at once if they stand together, one in each hand. He only lets go when the others hurt him enough.
+- His head snaps and twitches, and his blinks come fast, one after another, from one player to the next.
+- He lifts players by the head, two at once if they stand together, one in each hand. He only lets go when the others hurt him enough. While he holds you, you can't swing or use items, and your stamina drains.
 - Any cannibal or mutant that comes near him dies first: he appears behind it and pops its head in his hand.
-- Below half his health he loses a leg. While he limps he can't blink or charge and takes extra damage, until the leg grows back.
+- Below half his health he loses a leg. While he limps he can't blink and takes extra damage, until the leg grows back.
 - Torn limbs always grow back where you can see it.
 
 New attacks:
 - **Felled trees.** He is gone for about twenty seconds. Around you trees take three blows of an axe nobody holds, shiver and come down toward the players. Get out from under them.
-- **The charge.** He appears about 30 m away and runs straight at someone. He barely turns once he is moving: step aside in time and he runs past. Whoever he hits is knocked flat and shoved about 5 m. Trees in his way are snapped. Never more than one charge every 10 seconds.
 - **Thrown into a tree.** He lifts a player, turns, and throws them into a nearby trunk. The tree breaks and falls.
 - **The tree shield.** Hurt him too much too fast and he plants himself: about ten trees burst out of the ground in a tight ring around him. Twenty seconds later they all fall outward at once, and he is gone.
 
@@ -58,7 +57,7 @@ If he loses everyone for long enough, he goes back to stalking. He watches from 
 If everyone in the fight falls, he is simply gone, and the note is back on its oak, waiting for the next one.
 
 ### Defeat
-He falls, and a bolt of lightning strikes his body and burns it away. Where he stood lies **Slender's Head**, still smouldering, a trophy you keep. Hold it and taunt with it (click, like any severed head): in a burst of static you step up to 20 m to wherever you are looking. If you are looking at a player or a creature, you appear 1 m behind it. It can be used every 5 seconds.
+He falls, and a bolt of lightning strikes his body and burns it away. Where he stood lies **Slender's Head**, still smouldering, a trophy you keep. Hold it and taunt with it (click, like any severed head): in a burst of static you step up to 20 m to wherever you are looking. If you are looking at a player or a creature, you appear 1 m behind it. There is no cooldown.
 
 Everyone nearby also receives golden armour, rifle ammo, slugs and flares, as much as they can carry. He returns a day later.
 
@@ -67,9 +66,40 @@ Everyone nearby also receives golden armour, rifle ammo, slugs and flares, as mu
 - `cryptids_slender_status` shows his state. `cryptids_slender_note_location` takes you to the note.
 - `cryptids_slender_wake`, `cryptids_slender_manifest`, `cryptids_slender_kidnap`, `cryptids_slender_stalk`, `cryptids_slender_hunt`, `cryptids_slender_wound`, `cryptids_slender_phase`, `cryptids_slender_low`, `cryptids_slender_kill`, `cryptids_slender_split`, `cryptids_slender_screamer`, `cryptids_slender_pattern`, `cryptids_slender_grab`, `cryptids_slender_beast`, `cryptids_slender_fell`, `cryptids_slender_charge`, `cryptids_slender_shield`, `cryptids_slender_throw` and `cryptids_slender_reset` drive the fight for testing (host only).
 
+## The Bigfoot
+
+### His lair
+In the thickest forest on the west of the island stands one tree far bigger than the rest, with a black hollow at its foot. At night two red points sometimes show deep inside it. Chop it down. From the sixth blow on, something big growls inside, and the ground shakes.
+
+### He comes out
+When the tree goes over he comes out of the forest 30 m away, six metres tall, red-eyed, and circles the group at a run, closing in, until he roars. His roar drowns every other sound within 100 m. It is one long fight, in rounds:
+
+- **Stalking.** He melts back into the trees and prowls around you. When someone turns their back on him he rushes them and tears into them with four to six blows, then runs off again. While he runs he throws dead deer and cannibals at you.
+- **The barrage.** He circles you at a run and hurls rocks, clods of earth, logs and whole trees. Nothing stops them: trees in their path break. You can dodge them, but you can't block them. A hit throws you back 5 m, and they burst into stones, dirt or splinters.
+- **The leaps.** Huge, high jumps from one player to the next. Each landing knocks down everyone within 5 m and shakes the ground.
+- **The brute.** He charges through where you stand, breaking the trees in his way. He slams the ground, swings a slow, heavy blow that knocks you flat, or grabs you and throws you into a tree.
+- **The shield.** In co-op he grabs one of you by the neck. Damage meant for him goes to that player, and he beats the others with the body in his fist, hurting both. Alone, he grabs Kelvin or Virginia if they are close. Mash the key on screen to tear free. If you don't, he throws you after 20 seconds.
+
+While he holds you, you can't swing or use items, and your stamina drains.
+
+Between rounds he walks straight at whoever is closest and swings. Run far enough (250 m) and he goes back into the forest, and his tree stands again.
+
+### Health
+About 5000, 60% more for each extra player and 25% more after each defeat. Very heavy blows make him stagger.
+
+### Defeat
+He falls. The tree lies where it fell, and three days later it stands again with him inside.
+
+### Commands (console)
+- `cryptids_bigfoot_lair_location` takes you to the lair tree. `cryptids_bigfoot_status` shows his state.
+- `cryptids_bigfoot_spawn` brings the tree down and starts the fight. `cryptids_bigfoot_chop` counts one blow.
+- `cryptids_bigfoot_stalk`, `cryptids_bigfoot_barrage`, `cryptids_bigfoot_leap`, `cryptids_bigfoot_brute` and `cryptids_bigfoot_shield` make that the next round. `cryptids_bigfoot_roar`, `cryptids_bigfoot_low`, `cryptids_bigfoot_kill` and `cryptids_bigfoot_reset` are also there for testing (host only).
+
 ## Multiplayer
 - The host runs him.
 - Every player sees and hears him, can take the note, is hunted and grabbed, sees his wounds, the falling trees and the tree shield, is knocked down and thrown on their own screen, and sees the lightning when he dies and gets the spoils.
+
+- The Bigfoot works the same way. The host counts the blows on his tree and runs him. Everyone sees his moves, his throws and his landings. Each player is hit, knocked, grabbed and thrown on their own screen.
 
 ## Install
 Requires [RedLoader](https://github.com/ToniMacaroni/RedLoader) and SonsSdk. Put `CryptidsOfTheForest.dll` and the `CryptidsOfTheForest` folder in `Sons Of The Forest/Mods`.
@@ -86,6 +116,7 @@ The project expects the game in the default Steam folder. If yours is elsewhere,
 
 ## Credits
 - Slender Man model: "Slender Man" by Noah Summers (repromancer), CC0.
+- Bigfoot model: "Bigfoot" (https://skfb.ly/pDDtp) by Game-animal ripper is licensed under Creative Commons Attribution-NonCommercial (http://creativecommons.org/licenses/by-nc/4.0/). Used in this free, non-commercial mod.
 - All sounds are generated in code.
 
 ## License

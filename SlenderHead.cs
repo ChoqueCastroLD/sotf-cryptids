@@ -23,10 +23,9 @@ public static class SlenderHead
     public const int Id = 7421;
     const int Severed = 482;
     const string Title = "Slender's Head", Text = "Faceless. Hold it up and the forest folds: you step through the static to where you look.";
-    const float Range = 20, Cooldown = 5;
+    const float Range = 20;
     static Transform _store;
     static readonly Dictionary<IntPtr, Material> Mats = new();
-    static float _ready;
     static bool _taunting;
     static readonly int IdHash = Animator.StringToHash("RightHandHeldItemId"), IdFloatHash = Animator.StringToHash("RightHandHeldItemIdFloat");
 
@@ -241,8 +240,6 @@ public static class SlenderHead
     public static void Tick()
     {
         if (!Held) { _taunting = false; return; }
-        // The static only lingers while the head recharges, fading as it gets ready again.
-        if (Time.time < _ready) Dread.Burst(0.45f * (_ready - Time.time) / Cooldown);
         // The arms pick their pose by item id: with ours in hand they use the severed head's.
         var an = LocalPlayer.Animator;
         if (!an) return;
@@ -250,9 +247,9 @@ public static class SlenderHead
         var h = Sons.Animation.AnimationHashes.SeveredHeadScareHash;
         var now = false;
         for (var l = 0; l < an.layerCount && !now; l++) now = an.GetCurrentAnimatorStateInfo(l) is var s && (s.shortNameHash == h || s.fullPathHash == h);
-        if (now && !_taunting && Time.time >= _ready)
+        // No recharge: every scare is a step.
+        if (now && !_taunting)
         {
-            _ready = Time.time + Cooldown;
             Core.Coro(Step(), () => Core.InGame).RunCoro();
         }
         _taunting = now;

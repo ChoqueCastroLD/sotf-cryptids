@@ -1,5 +1,6 @@
 using System.Collections;
 using RedLoader;
+using Sons.Gameplay.TreeCutting;
 using SonsSdk;
 using TheForest.Utils;
 using UnityEngine;
@@ -18,6 +19,7 @@ public static class Trees
     static readonly List<GameObject> _copies = new();
     static readonly List<Real> _hidden = new();
     static readonly List<GameObject> _ring = new();
+    static readonly HashSet<GameObject> _real = new();
     static GameObject _hold;
     static int _gen;
 
@@ -84,17 +86,116 @@ public static class Trees
         _hidden.Remove(real);
     }
 
+    // A copy for the Bigfoot: his lair tree, or a tree he tears out and throws.
+    public static GameObject CopyOf(Transform src, string name) => Copy(src, name);
+
+    // The real tree under one of our copies goes away until Clear (or Show) puts it back.
+    public static object HideReal(Transform root) => Hide(root);
+    public static void ShowReal(object real) => Restore(real as Real);
+
+    // Hit by something huge: it breaks at once and falls along the blow, no chops.
+    public static void Smash(Transform root, float yaw)
+    {
+        if (!root) return;
+        var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+        if (Swapper(root) is { } sw) { Core.Coro(Down(() => { if (sw) sw.InstantCutForceFall(dir); }, root.position, dir, false, 0), () => Core.InGame).RunCoro(); return; }
+        var go = Copy(root, "CryptidsSmashed");
+        var real = Hide(root);
+        foreach (var c in go.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+        go.SetActive(true);
+        var g = _gen;
+        Core.Coro(Topple(go, dir, 0, false, 25, real), () => Core.InGame && g == _gen).RunCoro();
+    }
+
+    // The game's own cuttable version of a standing tree, to stand one anywhere and fell it for real.
+    public static GameObject CutPrefab(Transform root)
+    {
+        try { return Swapper(root)?.GetTreeCutPrefab(); } catch { return null; }
+    }
+
+    // Only a single-player game builds real cuttable trees of its own: a spawned one has no world id,
+    // so its fall could not be matched up on the other machines.
+    public static bool Solo => !Net.Online;
+
+    static GameObject Stand(GameObject prefab, Vector3 p, Quaternion r, Vector3 scale)
+    {
+        var go = Object.Instantiate(prefab, p, r);
+        go.transform.localScale = scale;
+        go.SetActive(true);
+        return go;
+    }
+
+    static void CutNow(GameObject go, Vector3 dir)
+    {
+        var m = go ? go.GetComponentInChildren<TreeCutManager>(true) : null;
+        if (m) m.InstantCutForceFall(dir);
+    }
+
+    static TreeSwapper Swapper(Transform root)
+    {
+        try { return root ? root.GetComponent<TreeSwapper>() : null; } catch { return null; }
+    }
+
+    // The game's own felling: the cuttable tree is swapped in, falls with physics, hurts what it lands on and breaks into logs.
+    // The game syncs it over Bolt by itself (SendSpawnFallingTreeEvent), so only the host cuts: a client doing it too would drop a second tree.
+    static IEnumerator Down(Action cut, Vector3 p0, Vector3 dir, bool chops, float delay)
+    {
+        if (delay > 0) yield return new WaitForSeconds(delay);
+        if (chops)
+            for (var i = 0; i < 3; i++)
+            {
+                Audio.Play(Audio.Thump, 0.9f, p0);
+                yield return new WaitForSeconds(0.3f);
+            }
+        if (Core.Host)
+            try { cut(); }
+            catch (Exception e) { Core.Log($"fell: {e.Message}"); yield break; }
+        yield return new WaitForSeconds(LandSecs);
+        var at = p0 + dir * 6;
+        Audio.Play(Audio.Thump, 1f, at);
+        if (LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position, at) < 25) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.9f);
+    }
+
+    // One of our own copies goes over (the lair tree): it lies there for a long while, then sinks.
+    // With a cuttable prefab (single player) the copy is swapped for a real tree that is felled; that tree is returned.
+    public static GameObject Drop(GameObject go, float yaw, float stay, GameObject cutPrefab = null)
+    {
+        if (!go) return null;
+        var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+        if (cutPrefab && Solo)
+        {
+            var t = go.transform;
+            var real = Stand(cutPrefab, t.position, t.rotation, t.lossyScale);
+            foreach (var r in go.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+            foreach (var c in go.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+            Core.Coro(Down(() => CutNow(real, dir), t.position, dir, false, 0.1f), () => Core.InGame).RunCoro();
+            return real;
+        }
+        foreach (var c in go.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+        var g = _gen;
+        Core.Coro(Topple(go, dir, 0, false, stay, null), () => Core.InGame && g == _gen).RunCoro();
+        return null;
+    }
+
+    public static void Forget(GameObject go)
+    {
+        _copies.Remove(go);
+        if (go) Object.Destroy(go);
+    }
+
     // He cuts the tree standing at this point: it falls toward the given heading.
     public static void Fell(Vector3 at, float yaw)
     {
         var root = Find(at, 3f);
         if (!root) { Core.Log($"fell: no tree at {at}"); return; }
+        var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+        if (Swapper(root) is { } sw) { Core.Coro(Down(() => { if (sw) sw.InstantCutForceFall(dir); }, root.position, dir, true, 0), () => Core.InGame).RunCoro(); return; }
         var go = Copy(root, "CryptidsFelled");
         var real = Hide(root);
         foreach (var c in go.GetComponentsInChildren<Collider>(true)) c.enabled = false;
         go.SetActive(true);
         var g = _gen;
-        Core.Coro(Topple(go, Quaternion.Euler(0, yaw, 0) * Vector3.forward, 0, true, 28, real), () => Core.InGame && g == _gen).RunCoro();
+        Core.Coro(Topple(go, dir, 0, true, 28, real), () => Core.InGame && g == _gen).RunCoro();
     }
 
     // His shield: trees burst out of the ground in a tight ring around him.
@@ -102,6 +203,7 @@ public static class Trees
     {
         EndRing(false);
         var src = Find(center, 40);
+        var prefab = Solo && src ? CutPrefab(src) : null;
         for (var i = 0; i < n; i++)
         {
             var dir = Quaternion.Euler(0, i * 360f / n, 0) * Vector3.forward;
@@ -109,10 +211,11 @@ public static class Trees
             p.y = Core.TerrainY(p);
             var rot = Quaternion.Euler(0, Random.Range(0f, 360f), 0);
             GameObject go;
-            if (src) { go = Copy(src, "CryptidsRing"); go.transform.SetPositionAndRotation(p, rot); go.transform.localScale = src.lossyScale * 0.8f; go.SetActive(true); }
+            if (prefab) { go = Stand(prefab, p, rot, src.lossyScale * 0.8f); _real.Add(go); }
+            else if (src) { go = Copy(src, "CryptidsRing"); go.transform.SetPositionAndRotation(p, rot); go.transform.localScale = src.lossyScale * 0.8f; go.SetActive(true); }
             else go = Props.Oak(p, rot, 0.8f, null, false);
             if (!go) continue;
-            if (!_copies.Contains(go)) _copies.Add(go);
+            if (!_real.Contains(go) && !_copies.Contains(go)) _copies.Add(go);
             _ring.Add(go);
             var g = _gen;
             Core.Coro(Rise(go, i * 0.06f), () => Core.InGame && g == _gen).RunCoro();
@@ -142,10 +245,12 @@ public static class Trees
             if (!fall) { _copies.Remove(go); Object.Destroy(go); continue; }
             var dir = Core.Flat(go.transform.position - center);
             dir = dir.sqrMagnitude < 0.01f ? Vector3.forward : dir.normalized;
+            if (_real.Contains(go)) { var tree = go; Core.Coro(Down(() => CutNow(tree, dir), go.transform.position, dir, false, i++ * 0.08f), () => Core.InGame).RunCoro(); continue; }
             foreach (var c in go.GetComponentsInChildren<Collider>(true)) c.enabled = false;
             Core.Coro(Topple(go, dir, i++ * 0.08f, i == 1, 14, null), () => Core.InGame && g == _gen).RunCoro();
         }
         _ring.Clear();
+        _real.Clear();
     }
 
     static IEnumerator Rise(GameObject go, float delay)
@@ -206,14 +311,17 @@ public static class Trees
     }
 
     // When the trunk lands, where does it lie: base, heading and length.
-    public static float FallSecs(bool chops) => (chops ? 0.9f : 0) + 2.1f;
+    const float LandSecs = 1.5f;
+    public static float FallSecs(bool chops) => (chops ? 0.9f : 0) + LandSecs;
 
     public static void Clear()
     {
         _gen++;
         foreach (var go in _copies) if (go) Object.Destroy(go);
         _copies.Clear();
+        foreach (var go in _ring) if (go && _real.Contains(go)) Object.Destroy(go);
         _ring.Clear();
+        _real.Clear();
         foreach (var r in _hidden.ToArray()) Restore(r);
         _hidden.Clear();
     }

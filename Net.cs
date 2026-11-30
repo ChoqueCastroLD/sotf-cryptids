@@ -351,7 +351,7 @@ public class Net : Packets.NetEvent
         {
             case Req.Note: Brain.Wake(player); break;
             case Req.Loot: Brain.Loot(player); break;
-            case Req.Free: Brain.BreakFree(player); break;
+            case Req.Free: Brain.BreakFree(player); BfBrain.BreakFree(player); break;
             case Req.Knock: Brain.Knock(); break;
         }
     }
@@ -426,7 +426,7 @@ public class Net : Packets.NetEvent
         }
     }
 
-    static ulong PlayerOf(BoltConnection c)
+    public static ulong PlayerOf(BoltConnection c)
     {
         if (c == null) return 0;
         foreach (var p in PlayerTracker.Instance.AllPlayers)

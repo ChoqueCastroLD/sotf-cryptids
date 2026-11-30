@@ -1,0 +1,254 @@
+using RedLoader;
+using SonsSdk;
+using Bolt;
+using Sons.Ai.Vail;
+using SonsSdk.Networking;
+using TheForest.Utils;
+using UdpKit;
+using UnityEngine;
+
+namespace Cryptids;
+
+public enum BfStage : byte { Dormant, Fight, Defeated }
+
+public enum BfFx : byte { Anim, Hold, Throw, Quake, Knock, Strike, Roar, Chop, LairFell, Smash, Grab, Release, Hurl, Death, Stagger }
+
+// The Bigfoot's own channel. The host runs him; everyone gets his state and his moves, and plays them on their own machine.
+// Each machine checks only its own player for hits and moves only that player.
+public class BfNet : Packets.NetEvent
+{
+    public enum Req : byte { Chop }
+
+    const byte Snapshot = 1, Effect = 2, Request = 3;
+
+    public static readonly BfNet Event = new();
+    public override string Id => "Cryptids_Bigfoot";
+
+    static BfStage _stage;
+    static ulong _held, _heldActor;
+    public static BfStage Stage => Net.Client ? _stage : Core.D.BfStage;
+    static float _nextSnap;
+    static ulong _lastId, _lastHeld, _lastHeldActor;
+    static BfStage _lastStage;
+
+    public static void Clear()
+    {
+        _stage = BfStage.Dormant;
+        _held = _heldActor = 0;
+        Bigfoot.NetId = 0;
+        _lastId = _lastHeld = _lastHeldActor = 0;
+    }
+
+    public static void Tick()
+    {
+        if (!Net.Online) return;
+        if (Net.Client) { ClientTick(); return; }
+        var b = Bigfoot.Local;
+        var id = b != null && b.A ? Net.IdOf(b.A) : 0;
+        var held = b?.HeldPlayer ?? 0;
+        var ha = b != null && b.HeldActor ? Net.IdOf(b.HeldActor) : 0;
+        var changed = id != _lastId || held != _lastHeld || ha != _lastHeldActor || Core.D.BfStage != _lastStage;
+        if (!changed && Time.time < _nextSnap) return;
+        SnapshotNow();
+    }
+
+    public static void SnapshotNow()
+    {
+        if (!Net.Online || Net.Client) return;
+        var b = Bigfoot.Local;
+        _lastId = b != null && b.A ? Net.IdOf(b.A) : 0;
+        _lastHeld = b?.HeldPlayer ?? 0;
+        _lastHeldActor = b != null && b.HeldActor ? Net.IdOf(b.HeldActor) : 0;
+        _lastStage = Core.D.BfStage;
+        _nextSnap = Time.time + (_lastStage == BfStage.Fight ? 0.5f : 3f);
+        var p = Event.NewPacket(32, GlobalTargets.Others);
+        p.Packet.WriteByte(Snapshot);
+        p.Packet.WriteByte((byte)_lastStage);
+        p.Packet.WriteULong(_lastId);
+        p.Packet.WriteULong(_lastHeld);
+        p.Packet.WriteULong(_lastHeldActor);
+        Event.Send(p);
+    }
+
+    // The client's body follows the host's: found by its network id, dressed once.
+    static void ClientTick()
+    {
+        if (Bigfoot.NetId == 0) { if (Bigfoot.Local != null) Bigfoot.Drop(); return; }
+        if (Bigfoot.Local == null || !Bigfoot.Local.A || Net.IdOf(Bigfoot.Local.A) != Bigfoot.NetId)
+        {
+            var a = Net.Find<VailActor>(Bigfoot.NetId);
+            if (a) Bigfoot.Take(a);
+            else if (Bigfoot.Local != null) Bigfoot.Drop();
+        }
+        if (Bigfoot.Local is { } b)
+        {
+            b.HeldPlayer = _held;
+            b.HeldActor = _heldActor != 0 ? Net.Find<VailActor>(_heldActor) : null;
+        }
+    }
+
+    public static void Fx(BfFx kind, ulong player, float arg)
+    {
+        try { Run(kind, player, arg); } catch (Exception e) { Core.Err(e); }
+        if (!Net.Online || Net.Client) return;
+        var p = Event.NewPacket(16, GlobalTargets.Others);
+        p.Packet.WriteByte(Effect);
+        p.Packet.WriteByte((byte)kind);
+        p.Packet.WriteULong(player);
+        p.Packet.WriteFloat(arg);
+        Event.Send(p);
+    }
+
+    static float Near(Vector3 at) => LocalPlayer.Transform ? 1 - Mathf.Clamp01(Vector3.Distance(LocalPlayer.Transform.position, at) / 120f) : 0;
+
+    static void Run(BfFx kind, ulong player, float arg)
+    {
+        var mine = player == 0 || player == Net.Me;
+        var b = Bigfoot.Local;
+        var at = b != null && b.A ? b.Pos : BfLair.Pos;
+        var near = Near(at);
+        switch (kind)
+        {
+            case BfFx.Anim:
+                b?.Act((BfAnim)(int)arg, player == 1);
+                break;
+            case BfFx.Hold:
+                if (b != null) { b.Holding = arg > 0; if (arg <= 0) b.StopAct(); }
+                break;
+            case BfFx.Throw:
+            {
+                // player: where it lands; arg: what it is * 100 + flight time in tenths.
+                if (b == null || !b.A) break;
+                var k = (int)arg;
+                Boulders.Throw(b.Grip, Trees.Unpack(player), (Chunk)(k / 100), k % 100 / 10f);
+                break;
+            }
+            case BfFx.Quake:
+            {
+                var k = (int)arg;
+                Boulders.Quake(Trees.Unpack(player), k / 1000, k % 1000);
+                break;
+            }
+            case BfFx.Knock:
+            {
+                // arg: metres * 100000 + damage * 1000 + heading.
+                if (!mine) break;
+                var k = (int)arg;
+                Boulders.Hit(k % 1000, k / 100000, k / 1000 % 100);
+                break;
+            }
+            case BfFx.Strike:
+                if (!mine || !LocalPlayer.Vitals || Dread.Down) break;
+                Dread.Hurt(arg);
+                LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.8f);
+                Audio.Play(Audio.Thump, 1f);
+                Dread.Burst(0.6f);
+                break;
+            case BfFx.Roar:
+                Roar(at);
+                break;
+            case BfFx.Chop:
+                BfLair.Chopped((int)arg);
+                break;
+            case BfFx.LairFell:
+                BfLair.Fall(arg);
+                break;
+            case BfFx.Smash:
+                if (Trees.Find(Trees.Unpack(player), 3) is { } tr) Trees.Smash(tr, arg);
+                break;
+            case BfFx.Grab:
+                // arg: seconds * 100 + damage per second.
+                if (mine) Dread.Grabbed((int)arg / 100, (int)arg % 100, 0);
+                Audio.Play(Audio.Scream, 0.3f + 0.7f * near, at);
+                break;
+            case BfFx.Release:
+                if (mine) Dread.Released();
+                break;
+            case BfFx.Hurl:
+            {
+                // Thrown into a tree: where it stands, relative to the thrown player, in tenths of a metre.
+                if (!mine || !LocalPlayer.Transform) break;
+                Dread.Released();
+                var a = (int)arg;
+                var to = LocalPlayer.Transform.position + new Vector3(a / 1000 - 250, 0, a % 1000 - 250) * 0.1f;
+                if (Trees.Find(to, 3) is { } t) to = t.position;
+                Fling.Throw(to, 24);
+                break;
+            }
+            case BfFx.Stagger:
+                Audio.Play(Audio.Thump, 0.4f + 0.6f * near, at);
+                break;
+            case BfFx.Death:
+                Audio.Play(Audio.Scream, 0.4f + 0.6f * near, at);
+                Audio.Play(Audio.Horror, 0.3f + 0.7f * near);
+                if (near > 0.6f) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 1.2f);
+                break;
+        }
+    }
+
+    static int _roarGen;
+
+    // His roar drowns everything within 100 m: the forest goes silent around it, the ground shakes close by.
+    static void Roar(Vector3 at)
+    {
+        if (!LocalPlayer.Transform) return;
+        var d = Vector3.Distance(LocalPlayer.Transform.position, at);
+        if (d > 100) return;
+        var k = 1 - d / 100;
+        Audio.Silence(true);
+        Audio.Play(Audio.Scream, 1.2f + k * 0.8f, at);
+        Audio.Play(Audio.Thunder, 0.3f + k * 0.5f, at);
+        Dread.Burst(0.4f + k);
+        LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.3f + k * 1.4f);
+        var g = ++_roarGen;
+        Core.Coro(Unsilence(g), () => Core.InGame).RunCoro();
+    }
+
+    static System.Collections.IEnumerator Unsilence(int g)
+    {
+        yield return new WaitForSeconds(4f);
+        if (g == _roarGen) Audio.Silence(false);
+    }
+
+    public static void Ask(Req req)
+    {
+        if (!Net.Client) { Handle(req, Net.Me); return; }
+        var p = Event.NewPacket(4, GlobalTargets.OnlyServer);
+        p.Packet.WriteByte(Request);
+        p.Packet.WriteByte((byte)req);
+        Event.Send(p);
+    }
+
+    static void Handle(Req req, ulong player)
+    {
+        if (req == Req.Chop) BfBrain.Chop(player);
+    }
+
+    public override void Read(UdpPacket packet, BoltConnection from)
+    {
+        if (!Core.InGame) return;
+        switch (packet.ReadByte())
+        {
+            case Snapshot when Net.Client:
+                _stage = (BfStage)packet.ReadByte();
+                Bigfoot.NetId = packet.ReadULong();
+                _held = packet.ReadULong();
+                _heldActor = packet.ReadULong();
+                ClientTick();
+                break;
+            case Effect when Net.Client:
+            {
+                var kind = (BfFx)packet.ReadByte();
+                var player = packet.ReadULong();
+                try { Run(kind, player, packet.ReadFloat()); } catch (Exception e) { Core.Err(e); }
+                break;
+            }
+            case Request when !Net.Client:
+            {
+                var req = (Req)packet.ReadByte();
+                if (Net.PlayerOf(from) is var player and > 0) Handle(req, player);
+                break;
+            }
+        }
+    }
+}

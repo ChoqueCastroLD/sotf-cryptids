@@ -27,6 +27,10 @@ public class Data
     // Where his day tree stands, so a reload puts it back in the same place.
     public bool HasTree;
     public float TreeX, TreeY, TreeZ;
+    // The Bigfoot: asleep in his lair tree, fighting, or beaten (back in his tree some days later).
+    public BfStage BfStage;
+    public float BfReturnHour;
+    public int BfDefeats;
 }
 
 public static class Core
@@ -48,6 +52,7 @@ public static class Core
         _h = new HarmonyLib.Harmony("cryptids");
         _h.PatchAll(typeof(Core).Assembly);
         Packets.Register(Net.Event);
+        Packets.Register(BfNet.Event);
         _upd = () => Safe(Tick);
         _late = () => Safe(Late);
         // Title or a loading screen (dying and loading another save goes straight there): drop everything.
@@ -61,11 +66,13 @@ public static class Core
     static void Stop()
     {
         if (Host && Slender.Local is { A: var a } && a && !a.IsDead()) VailActorManager.RemoveActor(a);
+        if (Host && Bigfoot.Local is { A: var bf } && bf && !bf.IsDead()) VailActorManager.RemoveActor(bf);
         Leave();
         GlobalEvents.OnUpdate.Unsubscribe(_upd);
         GlobalEvents.OnLateUpdate.Unsubscribe(_late);
         SdkEvents.OnSonsSceneInitialized.Unsubscribe(_scene);
         Packets.Unregister(Net.Event);
+        Packets.Unregister(BfNet.Event);
         _h?.UnpatchSelf();
     }
 
@@ -109,6 +116,11 @@ public static class Core
         Clones.EndOrb();
         Note.Destroy();
         Dread.Destroy();
+        BfBrain.Clear();
+        Bigfoot.Drop();
+        BfLair.Clear();
+        Boulders.Clear();
+        BfNet.Clear();
         Trees.Clear();
         Fling.Clear();
         Audio.StopAll();
@@ -126,8 +138,10 @@ public static class Core
         if (!LocalPlayer.Transform || !LocalPlayer.IsInWorld) { Dread.Silence(); return; }
         if (Time.time >= _nextPlayers) RefreshPlayers();
         Net.Tick();
-        if (Host) Brain.Tick();
+        BfNet.Tick();
+        if (Host) { Brain.Tick(); BfBrain.Tick(); }
         else Slender.ClientTick();
+        BfLair.Tick();
         Dread.Tick();
         Note.Tick();
         Hangings.Tick();
@@ -138,6 +152,7 @@ public static class Core
     {
         if (!InGame) return;
         Slender.Local?.Late();
+        Bigfoot.Local?.Late();
         Clones.Late();
     }
 
