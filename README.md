@@ -74,6 +74,16 @@ Everyone nearby also receives golden armour, rifle ammo, slugs and flares, as mu
 ## Install
 Requires [RedLoader](https://github.com/ToniMacaroni/RedLoader) and SonsSdk. Put `CryptidsOfTheForest.dll` and the `CryptidsOfTheForest` folder in `Sons Of The Forest/Mods`.
 
+## Building
+
+Requires the .NET 6 SDK and the game with RedLoader installed, since the project references the game's assemblies.
+
+```
+dotnet build -c Release
+```
+
+The project expects the game in the default Steam folder. If yours is elsewhere, pass it with `-p:GameDir="<path to Sons Of The Forest>"` or set `GameDir` in a `CryptidsOfTheForest.csproj.user` file. Every build also copies the mod into the game's `Mods` folder; add `-p:DisableCopyToGame=True` to skip that. A Release build also writes a ready-to-install zip to `ReleaseBuild/`.
+
 ## Credits
 - Slender Man model: "Slender Man" by Noah Summers (repromancer), CC0.
 - All sounds are generated in code.
