@@ -1,0 +1,62 @@
+using SonsSdk;
+using SonsSdk.Attributes;
+using TheForest.Utils;
+using UnityEngine;
+
+namespace Cryptids;
+
+public class CryptidsMod : SonsMod, ICustomSaveable<Data>, IOnBeforeLoadSaveReceiver
+{
+    public string Name => "CryptidsOfTheForest";
+    public bool IncludeInPlayerSave => false;
+    public Data Save() => Core.D;
+    public void Load(Data data) => Core.Load(data);
+    public void OnBeforeLoadSave() { NoteItem.Register(); SlenderHead.Register(); }
+
+    protected override void OnSdkInitialized()
+    {
+        SonsSaveTools.Register(this);
+        NoteItem.Register();
+        SlenderHead.Register();
+        Core.Boot();
+    }
+
+    // One command per action, no arguments: cryptids_slender_spawn, cryptids_slender_reset, ...
+    static void Run(string a)
+    {
+        if (a == "note_location")
+        {
+            LocalPlayer.Transform.position = Note.Tree + Vector3.up * 0.5f + new Vector3(0.8f, 0, 3.5f);
+            return;
+        }
+        if (a != "status")
+        {
+            if (!Core.Host) { Core.Log("only the host can do that"); return; }
+            Brain.Debug(a);
+        }
+        Core.Log(Core.Host ? Brain.Status() : $"client stage={Net.Stage} {Slender.Local?.Describe() ?? "no slender"}");
+    }
+
+    [DebugCommand("cryptids_slender_spawn")] static void CSpawn(string _) => Run("spawn");
+    [DebugCommand("cryptids_slender_reset")] static void CReset(string _) => Run("reset");
+    [DebugCommand("cryptids_slender_status")] static void CStatus(string _) => Run("status");
+    [DebugCommand("cryptids_slender_wake")] static void CWake(string _) => Run("wake");
+    [DebugCommand("cryptids_slender_manifest")] static void CManifest(string _) => Run("manifest");
+    [DebugCommand("cryptids_slender_kidnap")] static void CKidnap(string _) => Run("kidnap");
+    [DebugCommand("cryptids_slender_stalk")] static void CStalk(string _) => Run("stalk");
+    [DebugCommand("cryptids_slender_hunt")] static void CHunt(string _) => Run("hunt");
+    [DebugCommand("cryptids_slender_phase")] static void CPhase(string _) => Run("phase");
+    [DebugCommand("cryptids_slender_wound")] static void CWound(string _) => Run("wound");
+    [DebugCommand("cryptids_slender_low")] static void CLow(string _) => Run("low");
+    [DebugCommand("cryptids_slender_kill")] static void CKill(string _) => Run("kill");
+    [DebugCommand("cryptids_slender_split")] static void CSplit(string _) => Run("split");
+    [DebugCommand("cryptids_slender_screamer")] static void CScreamer(string _) => Run("screamer");
+    [DebugCommand("cryptids_slender_pattern")] static void CPattern(string _) => Run("pattern");
+    [DebugCommand("cryptids_slender_grab")] static void CGrab(string _) => Run("grab");
+    [DebugCommand("cryptids_slender_beast")] static void CBeast(string _) => Run("beast");
+    [DebugCommand("cryptids_slender_fell")] static void CFell(string _) => Run("fell");
+    [DebugCommand("cryptids_slender_charge")] static void CCharge(string _) => Run("charge");
+    [DebugCommand("cryptids_slender_shield")] static void CShield(string _) => Run("shield");
+    [DebugCommand("cryptids_slender_throw")] static void CThrow(string _) => Run("throw");
+    [DebugCommand("cryptids_slender_note_location")] static void CNoteLocation(string _) => Run("note_location");
+}
