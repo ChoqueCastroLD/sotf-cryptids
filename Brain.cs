@@ -1601,7 +1601,7 @@ public static class Brain
         yield return new WaitForSeconds(delay);
         foreach (var p in Core.Players)
         {
-            if (!p.t || p.id == spare || IsDown(p)) continue;
+            if (!p.t || p.id == spare || IsDown(p) || Knocked(p.id)) continue;
             var rel = Core.Flat(p.t.position - at);
             var along = Vector3.Dot(rel, dir);
             if (along < 0.8f || along > h) continue;
