@@ -36,7 +36,7 @@ public static class Fling
         if (to.magnitude < 0.5f) return;
         var dir = to.normalized;
         var dist = Mathf.Max(0, Reach(dir, to.magnitude - 0.7f));
-        Core.Log($"thrown {dist:0.0}/{to.magnitude:0.0} m");
+        Core.Log($"thrown {dist:0.0}/{to.magnitude:0.0} m by {(Reach(dir, to.magnitude - 0.7f) < to.magnitude - 1.5f ? HitName(dir, to.magnitude) : "-")}");
         Dread.Burst(1f);
         var g = ++_gen;
         Core.Coro(Hurl(dir, dist, damage, g), () => Core.InGame && g == _gen).RunCoro();
@@ -56,10 +56,22 @@ public static class Fling
     {
         var from = LocalPlayer.Transform.position + Vector3.up;
         var me = LocalPlayer.Transform.root;
+        // His own hitboxes (the hand holding us) are not a wall.
+        var bf = Bigfoot.Local != null && Bigfoot.Local.A ? Bigfoot.Local.A.transform.root : null;
         var best = dist;
         foreach (var h in Physics.RaycastAll(from, dir, dist + 0.4f, ~0, QueryTriggerInteraction.Ignore))
-            if (h.transform.root != me && h.distance - 0.5f < best) best = Mathf.Max(0, h.distance - 0.5f);
+            // The flight follows the ground, so a slope is not a wall either.
+            if (h.transform.root != me && h.transform.root != bf && !h.collider.name.Contains("Terrain") && h.distance - 0.5f < best) best = Mathf.Max(0, h.distance - 0.5f);
         return best;
+    }
+
+    static string HitName(Vector3 dir, float dist)
+    {
+        var from = LocalPlayer.Transform.position + Vector3.up;
+        var me = LocalPlayer.Transform.root;
+        var bf = Bigfoot.Local != null && Bigfoot.Local.A ? Bigfoot.Local.A.transform.root : null;
+        var hits = Physics.RaycastAll(from, dir, dist, ~0, QueryTriggerInteraction.Ignore).Where(h => h.transform.root != me && h.transform.root != bf && !h.collider.name.Contains("Terrain")).OrderBy(h => h.distance).ToArray();
+        return hits.Length > 0 ? hits[0].collider.name + "@" + hits[0].distance.ToString("0.0") : "-";
     }
 
     // ease 0 eases out (a shove), 1 is linear (a throw).

@@ -347,13 +347,17 @@ public static class BfBrain
     }
 
     // ---- leap: big high jumps from one player to the next; every landing knocks down whoever is close.
+    static ulong _lastLeap = ulong.MaxValue;
+
     static IEnumerator Leap()
     {
         var jumps = Random.Range(3, 5);
         for (var i = 0; i < jumps && Fighting; i++)
         {
-            var t = Up().OrderBy(_ => Random.value).FirstOrDefault();
+            // From one of them to the next: never the same one twice in a row while there is another.
+            var t = Up().OrderBy(p => p.id == _lastLeap ? 1 : 0).ThenBy(_ => Random.value).FirstOrDefault();
             if (!t.t) yield break;
+            _lastLeap = t.id;
             Face(t.t.position, true);
             Anim(BfAnim.JumpUp);
             yield return new WaitForSeconds(Mathf.Min(0.5f, Bigfoot.Length(BfAnim.JumpUp) * 0.6f));
@@ -728,6 +732,8 @@ public static class BfBrain
     static float _nextSmash;
 
     // One frame of walking/running toward a point on the ground. False when water or a cliff stops him.
+    static float _stuckSince, _lastRefused = -9;
+
     static bool Step(Vector3 to, float speed, bool turn = true)
     {
         var b = B;
@@ -739,7 +745,14 @@ public static class BfBrain
         var dir = d / dist;
         var next = p + dir * Mathf.Min(dist, speed * Time.deltaTime);
         next.y = Core.TerrainY(next);
-        if (Core.InWater(next) || Mathf.Abs(next.y - p.y) > 3) return false;
+        // He keeps out of the water and off cliffs, but never freezes in place: already wet, or stuck for a second, he goes anyway.
+        if (Core.InWater(next) && !Core.InWater(p) || Mathf.Abs(next.y - p.y) > 3)
+        {
+            // A fresh run of refusals starts the clock.
+            if (Time.time - _lastRefused > 0.3f) _stuckSince = Time.time;
+            _lastRefused = Time.time;
+            if (Time.time - _stuckSince < 1) return false;
+        }
         var rot = turn ? Quaternion.RotateTowards(b.A.transform.rotation, Quaternion.LookRotation(dir), 300 * Time.deltaTime) : b.A.transform.rotation;
         b.A.SetPositionAndRotation(next, rot, true);
         // Nothing stops him: trees he runs into break and fall.

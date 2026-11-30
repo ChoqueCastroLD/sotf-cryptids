@@ -99,24 +99,33 @@ public static class Boulders
     }
 
     // A dead body for him to throw: the pose of a real one nearby, baked into a still mesh.
+    // Bodies too far to be drawn have nothing to bake; failing all, his own hidden body is a cannibal, shrunk to a man's size.
     static GameObject Corpse(Chunk k)
     {
         var want = k == Chunk.Deer ? VailActorClassId.Animal : VailActorClassId.Cannibal;
         var me = LocalPlayer.Transform.position;
-        VailActor src = null;
-        var best = float.MaxValue;
+        var near = new List<VailActor>();
         foreach (var a in VailActorManager.GetActiveActors())
         {
-            if (!a || a.ClassId != want || Bigfoot.Local != null && a.Pointer == Bigfoot.Local.Ptr) continue;
+            if (!a || a.ClassId != want || Bigfoot.Local != null && a.Pointer == Bigfoot.Local.Ptr || Slender.Local != null && a.Pointer == Slender.Local.Ptr) continue;
             if (k == Chunk.Deer && a.TypeId != VailActorTypeId.Deer && a.TypeId != VailActorTypeId.Moose) continue;
-            var d = (a.transform.position - me).sqrMagnitude;
-            if (d < best) { best = d; src = a; }
+            near.Add(a);
         }
-        if (!src) return null;
+        foreach (var a in near.OrderBy(a => (a.transform.position - me).sqrMagnitude).Take(4))
+            if (Bake(a, false) is { } go) return go;
+        return Bigfoot.Local != null && Bigfoot.Local.A ? Bake(Bigfoot.Local.A, true) : null;
+    }
+
+    static GameObject Bake(VailActor src, bool own)
+    {
         var go = new GameObject("CryptidsCorpse");
-        foreach (var smr in src.GetComponentsInChildren<SkinnedMeshRenderer>())
+        var top = 0f;
+        foreach (var smr in src.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (!smr.enabled || !smr.gameObject.activeInHierarchy) continue;
+            if (!smr.gameObject.activeInHierarchy || (!own && !smr.enabled)) continue;
+            // Slender's copies are cannibals too: never thrown.
+            if (smr.name.StartsWith("Slender")) { Object.Destroy(go); return null; }
+            if (own && (Bigfoot.Local.M == null || smr.transform.IsChildOf(Bigfoot.Local.M.Root.transform) || !smr.name.StartsWith("C1:"))) continue;
             var m = new Mesh();
             smr.BakeMesh(m);
             var part = new GameObject(smr.name);
@@ -125,7 +134,11 @@ public static class Boulders
             part.transform.rotation = smr.transform.rotation;
             part.AddComponent<MeshFilter>().sharedMesh = m;
             part.AddComponent<MeshRenderer>().sharedMaterials = smr.sharedMaterials;
+            top = Mathf.Max(top, m.bounds.max.y + part.transform.localPosition.y);
         }
+        if (go.transform.childCount == 0) { Object.Destroy(go); return null; }
+        // A man-sized body whatever the source's scale.
+        if (own && top > 0.5f) go.transform.localScale = Vector3.one * Mathf.Clamp(1.9f / top, 0.2f, 1.5f);
         return go;
     }
 
@@ -170,6 +183,7 @@ public static class Boulders
     {
         Prepare();
         var go = Make(k, from);
+        Core.Log($"throw {k} {go.name} {Vector3.Distance(from, target):0} m");
         var g = _gen;
         Core.Coro(Fly(go, from, target, k, secs), () => Core.InGame && g == _gen).RunCoro();
     }
