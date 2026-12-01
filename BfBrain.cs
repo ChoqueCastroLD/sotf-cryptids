@@ -27,6 +27,9 @@ public static class BfBrain
     static int _gen;
     static float _hp, _max, _baseHp;
     static bool _dying, _spawning;
+    // Bodies he has left behind (a body that died under him): never picked up and thrown as a cannibal.
+    public static readonly HashSet<IntPtr> Retired = new();
+    static float _lastRebody = -10;
     static float _nextStagger, _awaySince = -1;
     static readonly HashSet<ulong> _freed = new();
     // Whoever hangs from his fist (offline the local player's id is 0, so a flag says whether anyone does).
@@ -92,11 +95,14 @@ public static class BfBrain
             if (!Core.InWater(q)) { at = q; found = true; }
         }
         if (!found) { at = center + Vector3.forward * 30; at.y = Core.TerrainY(at); }
+        if (!_cleaned) { _nextTry = 0; RemoveOld(); }
         var a = Spawn(at, Face(at, center));
         _spawning = false;
         if (!a) { Core.Log("bigfoot: spawn failed"); D.BfStage = BfStage.Dormant; yield break; }
         Core.Freeze(a);
         Bigfoot.Take(a);
+        D.BfUid = a.GetWorldSimActor()?.UniqueId ?? 0;
+        _cleaned = true;
         _baseHp = a.GetHealth();
         var n = Mathf.Max(1, Core.Players.Count(x => x.t));
         _max = _hp = 1000f * (1 + 0.6f * (n - 1)) * (1 + 0.25f * D.BfDefeats);
@@ -106,6 +112,35 @@ public static class BfBrain
         BfNet.SnapshotNow();
         Core.Log($"bigfoot out at {at} hp={_max:0}");
         Run(g, false);
+    }
+
+    // A body from an earlier session (a save made mid-fight) was kept by the world as a plain cannibal: taken out.
+    // (Looked for a few times after loading, in case the world is still bringing its actors in.)
+    static bool _cleaned;
+    static int _tries;
+    static float _nextTry;
+    static void RemoveOld()
+    {
+        if (Time.time < _nextTry) return;
+        _nextTry = Time.time + 5;
+        var uid = D.BfUid;
+        if (uid == 0 || ++_tries > 6) { _cleaned = true; return; }
+        try
+        {
+            foreach (var a in VailActorManager.GetActiveActors().ToArray())
+                if (a && !Core.Held.Contains(a.Pointer) && a.GetWorldSimActor() is { } ws && ws.UniqueId == uid) { VailActorManager.RemoveActor(a); Done("bigfoot: old body taken out"); return; }
+            var sim = VailWorldSimulation.Instance();
+            foreach (var ws in sim._actors.ToArray())
+                if (ws != null && ws.UniqueId == uid) { sim.RemoveActor(ws); Done("bigfoot: old body taken out of the world"); return; }
+        }
+        catch (Exception e) { Core.Err(e); _cleaned = true; }
+
+        static void Done(string what)
+        {
+            Core.Log(what);
+            D.BfUid = 0;
+            _cleaned = true;
+        }
     }
 
     static VailActor Spawn(Vector3 p, Quaternion rot)
@@ -144,14 +179,20 @@ public static class BfBrain
         var old = B.A;
         LetGo(false);
         var pos = old.transform.position;
+        // Whatever killed it may still be there (fallen under the ground, a fire): the new body stands on the ground,
+        // and a body that keeps dying sends him back to the forest instead of piling up corpses.
+        var ty = Core.TerrainY(pos);
+        if (pos.y < ty - 1 || pos.y > ty + 30) pos.y = ty;
+        if (Time.time - _lastRebody < 5) { Core.Log("bigfoot: bodies keep dying, back to the forest"); End(); return; }
+        _lastRebody = Time.time;
+        Retired.Add(old.Pointer);
         var rot = Quaternion.Euler(0, old.transform.eulerAngles.y, 0);
         Core.Held.Remove(old.Pointer);
         var a = Spawn(pos, rot);
         if (!a) { Core.Log("bigfoot: body lost and no new one, back to the forest"); End(); return; }
         Core.Freeze(a);
         Bigfoot.Take(a);
-        // The old body stays a corpse on the ground: keep it out of sight.
-        foreach (var r in old.GetComponentsInChildren<Renderer>(true)) if (r) r.enabled = false;
+        D.BfUid = a.GetWorldSimActor()?.UniqueId ?? 0;
         _baseHp = a.GetHealth();
         Core.Log($"bigfoot: body died (hp {_hp:0}/{_max:0} left), new body at {pos}");
         BfNet.SnapshotNow();
@@ -162,6 +203,7 @@ public static class BfBrain
 
     public static void Tick()
     {
+        if (!_cleaned && B == null && !_spawning) RemoveOld();
         if (D.BfStage == BfStage.Defeated && Core.Hour >= D.BfReturnHour) D.BfStage = BfStage.Dormant;
         // A reload in the middle of the fight: he is back in his tree.
         if (D.BfStage == BfStage.Fight && !_spawning && (B == null || !B.A)) { Core.Log("bigfoot: body gone, back to the forest"); End(); return; }
@@ -171,7 +213,7 @@ public static class BfBrain
         {
             if (b.A.IsDead()) { Rebody(); return; }
             // The fight never just stops: nothing has driven him for a while (the longest wait is a roar), so the next round starts.
-            if (Time.time - _beat > 10) { Core.Log($"bigfoot: fight stalled, next round | {b.Describe()}"); Run(++_gen, true); }
+            if (Time.time - _beat > 10) { Core.Log($"bigfoot: fight stalled, next round | {b.Describe()}"); LetGo(false); Run(++_gen, true); }
         }
         if (!Core.Held.Contains(b.Ptr)) Core.Freeze(b.A);
         // The hidden body never really gets hurt: what it loses comes off his own health.
@@ -422,7 +464,7 @@ public static class BfBrain
         if (!body) return;
         Ragdolls.Release(body);
         Core.Relax(body);
-        if (B != null && B.HeldActor == body) { B.HeldActor = null; BfNet.SnapshotNow(); }
+        if (B != null && B.HeldActor && B.HeldActor.Pointer == body.Pointer) { B.HeldActor = null; BfNet.SnapshotNow(); }
     }
 
     // ---- leap: big high jumps from one player to the next; every landing knocks down whoever is close.
@@ -646,7 +688,7 @@ public static class BfBrain
         }
         Core.Log($"shield ends after {Time.time - t0:0.0} s: {(held.t && _freed.Contains(held.id) ? "broke free" : held.t && Fighting && !Down(held) ? "hurled" : buddy && !buddy.IsDead() && Fighting ? "companion thrown" : "let go")}");
         if (held.t && !_freed.Contains(held.id) && Fighting) Hurl(held);
-        else if (buddy && B != null && B.HeldActor == buddy && !buddy.IsDead() && Fighting) Fling(buddy);
+        else if (buddy && B != null && B.HeldActor && B.HeldActor.Pointer == buddy.Pointer && !buddy.IsDead() && Fighting) Fling(buddy);
         else LetGo(true);
     }
 
@@ -775,6 +817,7 @@ public static class BfBrain
         yield return new WaitForSeconds(after);
         if (B != null && B.A && a && B.Ptr == a.Pointer) Bigfoot.Drop();
         if (a) { Core.Held.Remove(a.Pointer); if (!a.IsDead()) VailActorManager.RemoveActor(a); }
+        if (B == null) D.BfUid = 0;
         BfNet.SnapshotNow();
     }
 
@@ -786,6 +829,7 @@ public static class BfBrain
         var a = B?.A;
         Bigfoot.Drop();
         if (a) { Core.Held.Remove(a.Pointer); if (!a.IsDead()) VailActorManager.RemoveActor(a); }
+        if (a) D.BfUid = 0;
         if (D.BfStage == BfStage.Fight) D.BfStage = BfStage.Dormant;
         _dying = _spawning = false;
         _chops = 0;
@@ -801,6 +845,10 @@ public static class BfBrain
         _dying = _spawning = false;
         _force = -1;
         _freed.Clear();
+        Retired.Clear();
+        _cleaned = false;
+        _tries = 0;
+        _nextTry = 0;
         _holdsPlayer = false;
         if (D.BfStage == BfStage.Fight) D.BfStage = BfStage.Dormant;
     }
@@ -935,6 +983,7 @@ public static class BfBrain
             {
                 if (!Fighting || B == null) break;
                 _gen++;
+                LetGo(false);
                 _beat = Time.time + 60;
                 var g = _gen;
                 IEnumerator move = what switch

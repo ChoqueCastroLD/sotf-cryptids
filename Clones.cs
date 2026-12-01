@@ -155,7 +155,8 @@ public static class Clones
     static readonly Dictionary<int, ulong> _finding = new();
     static IEnumerator Find(int index, ulong netId)
     {
-        for (var i = 0; i < 40; i++)
+        // Every frame: the plain cannibal must not show for even a moment once it has arrived.
+        for (var t = 0f; t < 10; t += Time.deltaTime)
         {
             if (!_finding.TryGetValue(index, out var want) || want != netId) yield break;
             if (Net.Find<Sons.Ai.Vail.VailActor>(netId) is { } a && a)
@@ -164,7 +165,7 @@ public static class Clones
                 Known[index] = Slender.Copy(a);
                 break;
             }
-            yield return new WaitForSeconds(0.25f);
+            yield return null;
         }
         if (_finding.TryGetValue(index, out var w) && w == netId) _finding.Remove(index);
     }

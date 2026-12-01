@@ -26,6 +26,8 @@ public class BfNet : Packets.NetEvent
 
     static BfStage _stage;
     static ulong _held, _heldActor;
+    // The last body seen in his fist: a throw that arrives after the snapshot that let go of it still finds it.
+    static ulong _recentHeld;
     public static BfStage Stage => Net.Client ? _stage : Core.D.BfStage;
     static float _nextSnap;
     static ulong _lastId, _lastHeld, _lastHeldActor;
@@ -34,7 +36,7 @@ public class BfNet : Packets.NetEvent
     public static void Clear()
     {
         _stage = BfStage.Dormant;
-        _held = _heldActor = 0;
+        _held = _heldActor = _recentHeld = 0;
         Bigfoot.NetId = 0;
         _lastId = _lastHeld = _lastHeldActor = 0;
     }
@@ -69,6 +71,14 @@ public class BfNet : Packets.NetEvent
         p.Packet.WriteULong(_lastHeldActor);
         p.Packet.WriteByte((byte)BfModel.WoundCount);
         Event.Send(p);
+    }
+
+    // Client, just before the frame is drawn: a body that arrived over the network this frame is dressed before anyone
+    // sees the plain cannibal.
+    public static void Catch()
+    {
+        if (Bigfoot.NetId == 0 || Bigfoot.Local != null && Bigfoot.Local.A) return;
+        if (Net.Find<VailActor>(Bigfoot.NetId) is { } a && a) Bigfoot.Take(a);
     }
 
     // The client's body follows the host's: found by its network id, dressed once.
@@ -124,11 +134,12 @@ public class BfNet : Packets.NetEvent
                 var real = k >= 10000;
                 k %= 10000;
                 var to = Trees.Unpack(player);
-                if (real && b.HeldActor)
+                var held = b.HeldActor ? b.HeldActor : real && Net.Client && _recentHeld != 0 ? Net.Find<VailActor>(_recentHeld) : null;
+                if (real && held)
                 {
-                    if (Ragdolls.Throw(b.HeldActor, to + Vector3.up, k % 100 / 10f, (Chunk)(k / 100))) break;
+                    if (Ragdolls.Throw(held, to + Vector3.up, k % 100 / 10f, (Chunk)(k / 100))) break;
                     // Kelvin or Virginia: thrown whole.
-                    if (!b.HeldActor.IsDead()) { Ragdolls.FlingWhole(b.HeldActor, to, k % 100 / 10f, (Chunk)(k / 100)); break; }
+                    if (!held.IsDead()) { Ragdolls.FlingWhole(held, to, k % 100 / 10f, (Chunk)(k / 100)); break; }
                 }
                 Boulders.Throw(b.Grip, to, (Chunk)(k / 100), k % 100 / 10f);
                 break;
@@ -257,6 +268,7 @@ public class BfNet : Packets.NetEvent
                 Bigfoot.NetId = packet.ReadULong();
                 _held = packet.ReadULong();
                 _heldActor = packet.ReadULong();
+                if (_heldActor != 0) _recentHeld = _heldActor;
                 BfModel.Bleed(packet.ReadByte());
                 ClientTick();
                 break;

@@ -39,7 +39,7 @@ public class Bigfoot
     public readonly VailActor A;
     public readonly IntPtr Ptr;
     public BfModel M;
-    readonly List<Renderer> _hidden = new();
+    readonly Cloak _cloak = new();
     float _nextHide;
     Vector3 _lastPos;
     float _speed;
@@ -124,24 +124,16 @@ public class Bigfoot
         _flinchHeavy = heavy;
     }
 
-    // Anything the cannibal body draws (its skin, a weapon the game hands it later) stays off.
-    void Hide()
-    {
-        foreach (var r in A.GetComponentsInChildren<Renderer>(true))
-        {
-            if (!r || !r.enabled || M != null && r.transform.IsChildOf(M.Root.transform)) continue;
-            r.enabled = false;
-            _hidden.Add(r);
-        }
-    }
+    // Anything the cannibal body draws (its skin, its LODs and death ragdoll, a weapon the game hands it later) stays off.
+    void Hide() => _cloak.Hide(A, M != null && M.Root ? M.Root.transform : null);
 
     void Undress()
     {
         M?.Destroy();
         M = null;
-        if (!A) return;
-        foreach (var r in _hidden) if (r) r.enabled = true;
-        A.transform.localScale = Vector3.one;
+        if (A) A.transform.localScale = Vector3.one;
+        // The body stays hidden until the game takes it away (it pools bodies for later cannibals).
+        _cloak.Release();
     }
 
     void Place()

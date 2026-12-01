@@ -101,20 +101,10 @@ public class Slender
 
     static readonly HashSet<string> Systems = new() { "VailActorLods", "VailActorVariations", "NpcArmourSystem", "DismembermentController", "GibSystem" };
 
-    // Anything the cannibal body still draws besides our mesh (held bones, weapons, props) is switched off.
-    readonly List<Renderer> _foreign = new();
+    // Anything the cannibal body still draws besides our mesh (held bones, weapons, props, its death ragdoll) stays off.
+    readonly Cloak _cloak = new();
     float _nextForeign;
-    void HideForeign()
-    {
-        if (!A) return;
-        // Inactive ones too: the cannibal's weapon or bone props get switched on later by the game.
-        foreach (var r in A.GetComponentsInChildren<Renderer>(true))
-        {
-            if (!r || !r.enabled || r == _smr) continue;
-            r.enabled = false;
-            _foreign.Add(r);
-        }
-    }
+    void HideForeign() => _cloak.Hide(A, null, _smr);
 
     void Make()
     {
@@ -171,14 +161,16 @@ public class Slender
         foreach (var (t, p) in _bones) if (t) t.localPosition = p;
         if (_armCut) _armCut.localScale = Vector3.one;
         if (_legCut) _legCut.localScale = Vector3.one;
+        // Hidden again first: putting the parts back must not show them while the body is still out there.
+        HideForeign();
         foreach (var g in _parts) if (g) g.SetActive(true);
-        foreach (var r in _foreign) if (r) r.enabled = true;
-        _foreign.Clear();
         foreach (var b in _systems) if (b) b.enabled = true;
         foreach (var h in _quiet) if (h) h.enabled = true;
         if (!A.IsDead()) foreach (var c in _cols) if (c) c.enabled = true;
         if (_smr) Object.Destroy(_smr.gameObject);
         A.transform.localScale = _scale;
+        // The body stays hidden until the game takes it away (it pools bodies for later cannibals).
+        _cloak.Release();
         An.speed = 1;
         // Copies share his materials: only the real one decides how bloodied they look.
         if (this == Local || Local == null) Assets.Bleed(0);
@@ -508,6 +500,13 @@ public class Slender
 
     // Client: follow the host's actor by its network id.
     public static ulong NetId;
+
+    // Client, just before the frame is drawn: dressed the moment the body arrives.
+    public static void Catch()
+    {
+        if (NetId == 0 || Local != null && Local.A) return;
+        if (Net.Find<VailActor>(NetId) is { } a && a) Take(a);
+    }
 
     static float _nextClientSweep;
     public static void ClientTick()

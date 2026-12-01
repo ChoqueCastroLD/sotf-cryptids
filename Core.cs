@@ -31,6 +31,8 @@ public class Data
     public BfStage BfStage;
     public float BfReturnHour;
     public int BfDefeats;
+    // His hidden body, so a save made mid-fight does not leave it behind as a plain cannibal.
+    public int BfUid;
 }
 
 public static class Core
@@ -118,6 +120,8 @@ public static class Core
         Dread.Destroy();
         BfBrain.Clear();
         Bigfoot.Drop();
+        Ragdolls.Clear();
+        Cloak.Sweep(true);
         BfLair.Clear();
         Boulders.Clear();
         BfNet.Clear();
@@ -139,6 +143,7 @@ public static class Core
         if (Time.time >= _nextPlayers) RefreshPlayers();
         Net.Tick();
         BfNet.Tick();
+        Cloak.Sweep();
         if (Host) { Brain.Tick(); BfBrain.Tick(); }
         else Slender.ClientTick();
         BfLair.Tick();
@@ -151,6 +156,7 @@ public static class Core
     static void Late()
     {
         if (!InGame) return;
+        if (Net.Client) { BfNet.Catch(); Slender.Catch(); }
         Slender.Local?.Late();
         Bigfoot.Local?.Late();
         Clones.Late();

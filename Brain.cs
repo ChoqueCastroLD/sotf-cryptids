@@ -1318,7 +1318,14 @@ public static class Brain
     // He splits: a black orb hangs above where he stood and his copies walk at the players, one each
     // (alone: three on you). They never blink and die quickly; each is dragged up into the orb.
     // When the last one falls, the orb drops him back to the ground and the fight goes on.
-    class Copy { public Slender S; public VailActor A; public int I; public (ulong id, Transform t) T; public float Hp = 90, NextAtk, Base; }
+    class Copy { public Slender S; public VailActor A; public int I; public (ulong id, Transform t) T; public float Hp = 90, NextAtk, Base; public bool Sent; }
+
+    // A copy's looks go to the clients the moment its body is on the network.
+    static void SendCopies(List<Copy> copies)
+    {
+        foreach (var c in copies)
+            if (!c.Sent && c.A && Net.IdOf(c.A) != 0) { Net.Fx(Fx.Copy, Net.IdOf(c.A), c.I); c.Sent = true; }
+    }
 
     static readonly List<Copy> _copies = new();
 
@@ -1356,9 +1363,9 @@ public static class Brain
             var c = new Copy { S = cs, A = a, I = i, T = tg, NextAtk = Time.time + 1.5f, Base = a.GetHealth() };
             Clones.Known[i] = c.S;
             copies.Add(c);
-            // Not on the network yet: the 3 s resync below sends it once it is.
-            if (Net.IdOf(a) != 0) Net.Fx(Fx.Copy, Net.IdOf(a), i);
-            yield return new WaitForSeconds(0.2f);
+            // Not on the network yet: sent below the moment it is, so no client sees the plain cannibal.
+            if (Net.IdOf(a) != 0) { Net.Fx(Fx.Copy, Net.IdOf(a), i); c.Sent = true; }
+            for (var w = 0f; w < 0.2f; w += Time.deltaTime) { SendCopies(copies); yield return null; }
         }
         RLog.Msg($"[Cryptids] split into {copies.Count}");
         var end = Time.time + 75;
@@ -1372,6 +1379,7 @@ public static class Brain
                 Net.Fx(Fx.SplitSync, 0, 0);
                 foreach (var c in copies) if (c.A) Net.Fx(Fx.Copy, Net.IdOf(c.A), c.I);
             }
+            SendCopies(copies);
             foreach (var c in copies.ToArray())
             {
                 if (!c.A || c.A.IsDead() || c.Hp <= 0) { KillCopy(c, copies); continue; }

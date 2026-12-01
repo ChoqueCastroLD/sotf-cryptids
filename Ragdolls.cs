@@ -17,17 +17,35 @@ public static class Ragdolls
     static IntPtr _skip;     // just thrown or let go: not picked up again while the host's word catches up
     static Vector3 _hook;
 
-    // The last body looked at, so a held one is not searched every frame.
-    static IntPtr _of;
+    // Bodies already looked at (by pointer), so a held or flying one is never searched again, head or no head.
+    static readonly Dictionary<IntPtr, (Rigidbody head, Rigidbody[] rbs)> _looked = new();
     static Rigidbody _head;
     static Rigidbody[] _rbs = System.Array.Empty<Rigidbody>();
 
     static void Look(VailActor a)
     {
-        if (a.Pointer == _of && _head) return;
-        _of = a.Pointer;
-        _rbs = a.GetComponentsInChildren<Rigidbody>(true);
-        _head = Carry.HeadOf(a);
+        if (!_looked.TryGetValue(a.Pointer, out var l) || l.rbs.Length > 0 && !l.rbs[0])
+        {
+            if (_looked.Count > 32) _looked.Clear();
+            l = (Carry.HeadOf(a), a.GetComponentsInChildren<Rigidbody>(true));
+            _looked[a.Pointer] = l;
+        }
+        _head = l.head;
+        _rbs = l.rbs;
+    }
+
+    static bool Same(VailActor x, VailActor y) => x && y && x.Pointer == y.Pointer;
+
+    // Leaving the world: nothing of the last fight stays (companions get their interaction zones back).
+    public static void Clear()
+    {
+        Drop();
+        foreach (var list in _muted.Values) foreach (var c in list) if (c) c.enabled = true;
+        _muted.Clear();
+        _looked.Clear();
+        _skip = IntPtr.Zero;
+        _head = null;
+        _rbs = System.Array.Empty<Rigidbody>();
     }
 
     // The ragdoll is on when its bodies are simulated.
@@ -65,7 +83,7 @@ public static class Ragdolls
             if (Core.Host && !a.IsDead()) Carried(b, a);
             return;
         }
-        if (_carry == null || _carry.Victim != a || !_carry.Valid)
+        if (_carry == null || !Same(_carry.Victim, a) || !_carry.Valid)
         {
             Drop();
             // Some ragdolls (deer) come on somewhere else entirely: brought to where the body is first.
@@ -92,7 +110,7 @@ public static class Ragdolls
     {
         if (!a) return;
         _skip = a.Pointer;
-        if (_carry?.Victim == a) Drop();
+        if (_carry != null && Same(_carry.Victim, a)) Drop();
     }
 
     // Thrown, on every machine: every body of it gets the velocity that lands it on the target after the flight time.
@@ -100,7 +118,7 @@ public static class Ragdolls
     {
         if (!a || !Limp(a)) return false;
         _skip = a.Pointer;
-        if (_carry?.Victim == a) Drop();
+        if (_carry != null && Same(_carry.Victim, a)) Drop();
         var from = _head.position;
         var vel = (target - from) / secs + Vector3.up * (0.5f * 9.81f * secs);
         foreach (var r in _rbs)
@@ -169,13 +187,13 @@ public static class Ragdolls
         VailActor pick = null;
         foreach (var a in VailActorManager.GetActiveActors().ToArray())
         {
-            if (!a || Core.Held.Contains(a.Pointer) || a.Pointer == _skip || a.TypeId is VailActorTypeId.Robby or VailActorTypeId.Virginia) continue;
+            if (!a || Core.Held.Contains(a.Pointer) || a.Pointer == _skip || BfBrain.Retired.Contains(a.Pointer) || a.TypeId is VailActorTypeId.Robby or VailActorTypeId.Virginia) continue;
+            var d = Vector3.Distance(a.transform.position, spot);
+            if (d > 14) continue;
             if (Bigfoot.Local != null && a.Pointer == Bigfoot.Local.Ptr || Slender.Local != null && a.Pointer == Slender.Local.Ptr) continue;
             if (deer ? a.TypeId is not (VailActorTypeId.Deer or VailActorTypeId.Moose) : a.ClassId != VailActorClassId.Cannibal) continue;
             // Slender's copies are cannibals too: never thrown.
             if (a.GetComponentsInChildren<SkinnedMeshRenderer>(true).Any(r => r.name.StartsWith("Slender"))) continue;
-            var d = Vector3.Distance(a.transform.position, spot);
-            if (d > 14) continue;
             if (!pick || d < Vector3.Distance(pick.transform.position, spot)) pick = a;
         }
         if (!pick)
