@@ -14,19 +14,19 @@ public enum BfAnim : byte
 }
 
 // The Bigfoot on this machine: a hidden cannibal body the host moves (it carries the hitboxes and the network sync)
-// and the real model riding on it, 6 m tall, with its own clips.
+// and the real model riding on it, 3 m tall, with its own clips.
 // Model: "Bigfoot" (https://skfb.ly/pDDtp) by Game-animal ripper, CC BY-NC 4.0.
 public class Bigfoot
 {
     public static Bigfoot Local;
     public static ulong NetId;
-    public const float Height = 6f;
+    public const float Height = 3f;
     // The cannibal body is ~1.9 m: scaled so its hitboxes cover the model.
     public const float Scale = Height / 1.9f;
 
     static readonly Dictionary<BfAnim, string> Clips = new()
     {
-        [BfAnim.Idle] = "BigFoot_Idle", [BfAnim.Walk] = "Bigfoot_Walk_v4", [BfAnim.Run] = "Bigfoot_Run_v6", [BfAnim.Sprint] = "F_Fast_Run",
+        [BfAnim.Idle] = "BigFoot_Idle", [BfAnim.Walk] = "B_Fast_Walk_F", [BfAnim.Run] = "B_Fast_Run", [BfAnim.Sprint] = "F_Fast_Run",
         [BfAnim.Sneak] = "B_Sneak_F", [BfAnim.Roar] = "B_Mocap_Howl_3_new_v2", [BfAnim.Rage] = "B_Mocap_Rage_v2",
         [BfAnim.Combo] = "B_SavageHits_Stepico_Fix_v7", [BfAnim.SwipeL] = "B_TP_Hit_L_v88", [BfAnim.SwipeR] = "B_TP_Hit_R2_v88",
         [BfAnim.Heavy] = "B_Hit_Strong_v6_Fix", [BfAnim.Slam] = "B_FatalFootGroundPunch_Stepico_Fix_v4", [BfAnim.Claws] = "B_FatalClawsGround_CamFix_v1",
@@ -45,6 +45,10 @@ public class Bigfoot
     float _speed;
     BfAnim _act = BfAnim.Idle;
     bool _acting, _actLoop;
+    // Layers: the right arm that carries someone while the legs walk; a flinch that covers his face when hit.
+    BfModel.Layer _arm, _cover, _cower;
+    float _flinchAt = -10;
+    bool _flinchHeavy;
     public bool Holding, Dead;
     // Who hangs from his hand: a player id, or a companion actor (moved by the host).
     public ulong HeldPlayer;
@@ -73,6 +77,7 @@ public class Bigfoot
 
     public static void Drop()
     {
+        Ragdolls.Drop();
         Local?.Undress();
         Local = null;
     }
@@ -106,6 +111,17 @@ public class Bigfoot
         if (A.GetAnimator() is { } an) an.applyRootMotion = false;
         Place();
         M.Play(Clips[BfAnim.Idle], true, 0.01f);
+        _arm = M.AddLayer(Clips[BfAnim.Hold], "RightShoulder");
+        _cover = M.AddLayer("B_Walk_BlindingPose", "Spine1");
+        _cower = M.AddLayer("B_BlindingPose", "Spine");
+    }
+
+    // Hit: an arm comes up over his face for a moment (a heavy blow bends him over it). Not in the middle of a move.
+    public void Flinch(bool heavy)
+    {
+        if (_acting || Dead) return;
+        _flinchAt = Time.time;
+        _flinchHeavy = heavy;
     }
 
     // Anything the cannibal body draws (its skin, a weapon the game hands it later) stays off.
@@ -164,18 +180,25 @@ public class Bigfoot
         if (_acting && !_actLoop && M.Done) _acting = false;
         if (!_acting && !Dead)
         {
-            // The clips walk ~1.5 m/s and run ~4.5 m/s at their own 2.45 m; he is 2.45x that.
+            // At their own 2.45 m the clips cover about: walk 1.8 m/s, stride-run 3.2 m/s, lope 5.5 m/s. He is Height/2.45 of that.
+            // Arms swing at his sides in all three (the old run held them out in front).
             const float k = Height / 2.45f;
             string clip;
             float rate;
-            if (Holding) { clip = _speed > 0.6f ? Clips[BfAnim.HoldWalk] : Clips[BfAnim.Hold]; rate = Mathf.Clamp(_speed / (1.5f * k), 0.7f, 1.6f); }
+            // Carrying someone: the legs walk, the right arm stays down with them (the old carry walk flapped both arms).
+            if (Holding) { clip = _speed > 0.6f ? Clips[BfAnim.Walk] : Clips[BfAnim.Hold]; rate = _speed > 0.6f ? Mathf.Clamp(_speed / (1.8f * k), 0.6f, 1.6f) : 1; }
             else if (_speed < 0.6f) { clip = Clips[BfAnim.Idle]; rate = 1; }
-            else if (_speed < 5.5f) { clip = Clips[BfAnim.Walk]; rate = Mathf.Clamp(_speed / (1.5f * k), 0.6f, 1.5f); }
-            else if (_speed < 13) { clip = Clips[BfAnim.Run]; rate = Mathf.Clamp(_speed / (4.5f * k), 0.7f, 1.5f); }
-            else { clip = Clips[BfAnim.Sprint]; rate = Mathf.Clamp(_speed / (5.5f * k), 0.8f, 1.6f); }
+            else if (_speed < 3.5f) { clip = Clips[BfAnim.Walk]; rate = Mathf.Clamp(_speed / (1.8f * k), 0.6f, 1.6f); }
+            else if (_speed < 6.5f) { clip = Clips[BfAnim.Run]; rate = Mathf.Clamp(_speed / (3.2f * k), 0.8f, 1.6f); }
+            else { clip = Clips[BfAnim.Sprint]; rate = Mathf.Clamp(_speed / (5.5f * k), 0.8f, 2.1f); }
             M.Play(clip, true, 0.25f);
             M.Speed = rate;
         }
+        if (_arm != null) _arm.Weight = Mathf.MoveTowards(_arm.Weight, Holding && !_acting ? 1 : 0, dt * 5);
+        var ft = Time.time - _flinchAt;
+        var fw = _acting || Dead ? 0 : ft < 0.12f ? ft / 0.12f : Mathf.Clamp01(1 - (ft - 0.12f) / (_flinchHeavy ? 0.7f : 0.45f));
+        if (_cover != null) _cover.Weight = _flinchHeavy ? 0 : fw * 0.85f;
+        if (_cower != null) _cower.Weight = _flinchHeavy ? fw * 0.9f : 0;
         M.Tick(Time.deltaTime);
         // Only he grabs while Slender is not around, so a grab on this machine with him holding is his.
         if (Holding && Dread.BeingGrabbed && Alive && (Slender.Local == null || !Slender.Local.Alive) && LocalPlayer.Transform && LocalPlayer.Vitals.GetHealth() > 0)
@@ -184,8 +207,8 @@ public class Bigfoot
             LocalPlayer.Transform.position = Vector3.Lerp(LocalPlayer.Transform.position, Grip + Vector3.down * 1.7f, 0.6f);
             Dread.StillBody();
         }
-        if (Core.Host && HeldActor && !HeldActor.IsDead())
-            HeldActor.SetPositionAndRotation(Grip + Vector3.down * 1.5f, Quaternion.LookRotation(Core.Flat(-A.transform.forward).normalized), true);
+        // A body in his fist (a thrown corpse, or Kelvin or Virginia as a shield) hangs limp from his hand.
+        Ragdolls.Tick(this);
     }
 
     public string Describe() => $"bigfoot pos={Pos} alive={Alive} act={_act}/{_acting} speed={_speed:0.0} held={HeldPlayer}/{(HeldActor ? HeldActor.TypeId.ToString() : "-")}";

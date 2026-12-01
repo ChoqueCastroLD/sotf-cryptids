@@ -11,7 +11,7 @@ namespace Cryptids;
 
 public enum BfStage : byte { Dormant, Fight, Defeated }
 
-public enum BfFx : byte { Anim, Hold, Throw, Quake, Knock, Strike, Roar, Chop, LairFell, Smash, Grab, Release, Hurl, Death, Stagger }
+public enum BfFx : byte { Anim, Hold, Throw, Quake, Knock, Strike, Roar, Chop, LairFell, Smash, Grab, Release, Hurl, Death, Stagger, Wound, Flinch, Pull }
 
 // The Bigfoot's own channel. The host runs him; everyone gets his state and his moves, and plays them on their own machine.
 // Each machine checks only its own player for hits and moves only that player.
@@ -67,6 +67,7 @@ public class BfNet : Packets.NetEvent
         p.Packet.WriteULong(_lastId);
         p.Packet.WriteULong(_lastHeld);
         p.Packet.WriteULong(_lastHeldActor);
+        p.Packet.WriteByte((byte)BfModel.WoundCount);
         Event.Send(p);
     }
 
@@ -117,10 +118,28 @@ public class BfNet : Packets.NetEvent
                 break;
             case BfFx.Throw:
             {
-                // player: where it lands; arg: what it is * 100 + flight time in tenths.
+                // player: where it lands; arg: 10000 if it is the body in his hand + what it is * 100 + flight time in tenths.
                 if (b == null || !b.A) break;
                 var k = (int)arg;
-                Boulders.Throw(b.Grip, Trees.Unpack(player), (Chunk)(k / 100), k % 100 / 10f);
+                var real = k >= 10000;
+                k %= 10000;
+                var to = Trees.Unpack(player);
+                if (real && b.HeldActor)
+                {
+                    if (Ragdolls.Throw(b.HeldActor, to + Vector3.up, k % 100 / 10f, (Chunk)(k / 100))) break;
+                    // Kelvin or Virginia: thrown whole.
+                    if (!b.HeldActor.IsDead()) { Ragdolls.FlingWhole(b.HeldActor, to, k % 100 / 10f, (Chunk)(k / 100)); break; }
+                }
+                Boulders.Throw(b.Grip, to, (Chunk)(k / 100), k % 100 / 10f);
+                break;
+            }
+            case BfFx.Pull:
+            {
+                // player: the ground it comes out of; arg: what it is * 100 + time to the hand in tenths.
+                if (b == null || !b.A) break;
+                var k = (int)arg;
+                var fallback = b.Grip;
+                Boulders.Pull(Trees.Unpack(player), (Chunk)(k / 100), k % 100 / 10f, () => Bigfoot.Local != null && Bigfoot.Local.A ? Bigfoot.Local.Grip : fallback);
                 break;
             }
             case BfFx.Quake:
@@ -142,7 +161,6 @@ public class BfNet : Packets.NetEvent
                 Dread.Hurt(arg);
                 LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.8f);
                 Audio.Play(Audio.Thump, 1f);
-                Dread.Burst(0.6f);
                 break;
             case BfFx.Roar:
                 Roar(at);
@@ -158,7 +176,7 @@ public class BfNet : Packets.NetEvent
                 break;
             case BfFx.Grab:
                 // arg: seconds * 100 + damage per second.
-                if (mine) Dread.Grabbed((int)arg / 100, (int)arg % 100, 0);
+                if (mine) Dread.Grabbed((int)arg / 100, (int)arg % 100, 0, false);
                 Audio.Play(Audio.Scream, 0.3f + 0.7f * near, at);
                 break;
             case BfFx.Release:
@@ -172,9 +190,15 @@ public class BfNet : Packets.NetEvent
                 var a = (int)arg;
                 var to = LocalPlayer.Transform.position + new Vector3(a / 1000 - 250, 0, a % 1000 - 250) * 0.1f;
                 if (Trees.Find(to, 3) is { } t) to = t.position;
-                Fling.Throw(to, 24);
+                Fling.Throw(to, 24, false);
                 break;
             }
+            case BfFx.Flinch:
+                b?.Flinch(arg > 0);
+                break;
+            case BfFx.Wound:
+                BfModel.Bleed((int)arg);
+                break;
             case BfFx.Stagger:
                 Audio.Play(Audio.Thump, 0.4f + 0.6f * near, at);
                 break;
@@ -198,7 +222,6 @@ public class BfNet : Packets.NetEvent
         Audio.Silence(true);
         Audio.Play(Audio.Scream, 1.2f + k * 0.8f, at);
         Audio.Play(Audio.Thunder, 0.3f + k * 0.5f, at);
-        Dread.Burst(0.4f + k);
         LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.3f + k * 1.4f);
         var g = ++_roarGen;
         Core.Coro(Unsilence(g), () => Core.InGame).RunCoro();
@@ -234,6 +257,7 @@ public class BfNet : Packets.NetEvent
                 Bigfoot.NetId = packet.ReadULong();
                 _held = packet.ReadULong();
                 _heldActor = packet.ReadULong();
+                BfModel.Bleed(packet.ReadByte());
                 ClientTick();
                 break;
             case Effect when Net.Client:

@@ -74,18 +74,18 @@ In the thickest forest on the west of the island stands one tree far bigger than
 ### He comes out
 When the tree goes over he comes out of the forest 30 m away, six metres tall, red-eyed, and circles the group at a run, closing in, until he roars. His roar drowns every other sound within 100 m. It is one long fight, in rounds:
 
-- **Stalking.** He melts back into the trees and prowls around you. When someone turns their back on him he rushes them and tears into them with four to six blows, then runs off again. While he runs he throws dead deer and cannibals at you.
-- **The barrage.** He circles you at a run and hurls rocks, clods of earth, logs and whole trees. Nothing stops them: trees in their path break. You can dodge them, but you can't block them. A hit throws you back 5 m, and they burst into stones, dirt or splinters.
+- **Stalking.** He melts back into the trees and prowls around you. When someone turns their back on him he rushes them and tears into them with four to six blows, then runs off again. While he runs he picks up the bodies of deer and cannibals and throws them at you. They are real bodies that go limp, like any you kill.
+- **The barrage.** He circles you at a run, tears rocks, clods of earth, logs and whole trees out of the ground and hurls them. Nothing stops them: trees in their path break. You can dodge them, but you can't block them. A hit throws you back 5 m, and they burst into stones, dirt or splinters.
 - **The leaps.** Huge, high jumps from one player to the next. Each landing knocks down everyone within 5 m and shakes the ground.
 - **The brute.** He charges through where you stand, breaking the trees in his way. He slams the ground, swings a slow, heavy blow that knocks you flat, or grabs you and throws you into a tree.
-- **The shield.** In co-op he grabs one of you by the neck. Damage meant for him goes to that player, and he beats the others with the body in his fist, hurting both. Alone, he grabs Kelvin or Virginia if they are close. Mash the key on screen to tear free. If you don't, he throws you after 20 seconds.
+- **The shield.** In co-op he grabs one of you by the neck. Damage meant for him goes to that player, and he beats the others with the body in his fist, hurting both. Alone, he grabs Kelvin or Virginia if they are close. Nobody can talk to them while he holds them, and when he is done he throws them at you (they get up again). Mash the key on screen to tear free. If you don't, he throws you after 20 seconds.
 
 While he holds you, you can't swing or use items, and your stamina drains.
 
 Between rounds he walks straight at whoever is closest and swings. Run far enough (250 m) and he goes back into the forest, and his tree stands again.
 
 ### Health
-About 5000, 60% more for each extra player and 25% more after each defeat. Very heavy blows make him stagger.
+About 1000, 60% more for each extra player and 25% more after each defeat. Every hit makes him flinch, and very heavy blows make him stagger. Each wound bleeds into his fur, and his legs are caked in mud.
 
 ### Defeat
 He falls. The tree lies where it fell, and three days later it stands again with him inside.

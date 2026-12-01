@@ -179,11 +179,66 @@ public static class Boulders
         return go;
     }
 
+    // Torn out of the ground before a throw: it starts buried in front of him, the earth bursts, and it rises into his
+    // hand over the lift, then waits there for the throw (or crumbles if the throw never comes).
+    static GameObject _pulled;
+    static Chunk _pulledKind;
+
+    public static void Pull(Vector3 ground, Chunk k, float secs, Func<Vector3> hand)
+    {
+        Prepare();
+        Drop();
+        ground.y = Core.TerrainY(ground);
+        var big = k is Chunk.Tree ? 2.5f : k is Chunk.Log ? 1.6f : 1f;
+        var go = Make(k, ground + Vector3.down * big);
+        _pulled = go;
+        _pulledKind = k;
+        Burst(ground, Chunk.Earth, 0.5f);
+        var g = _gen;
+        Core.Coro(Rise(go, ground, big, Mathf.Max(secs, 0.3f), hand), () => Core.InGame && g == _gen).RunCoro();
+    }
+
+    static IEnumerator Rise(GameObject go, Vector3 ground, float big, float secs, Func<Vector3> hand)
+    {
+        var start = go.transform.position;
+        var rot0 = go.transform.rotation;
+        var tilt = Quaternion.Euler(Random.Range(-25f, 25f), Random.Range(0, 360f), Random.Range(-25f, 25f));
+        var dust = 0f;
+        for (var t = 0f; go && _pulled == go && t < secs; t += Time.deltaTime)
+        {
+            var u = t / secs;
+            // Slow at first, wrenched loose, then quick up to the hand.
+            var e = u * u * (3 - 2 * u);
+            go.transform.position = Vector3.Lerp(start, hand(), e) + Random.insideUnitSphere * (0.06f * (1 - u));
+            go.transform.rotation = Quaternion.Slerp(rot0, tilt * rot0, e);
+            if ((dust += Time.deltaTime) > 0.25f && u < 0.6f) { dust = 0; Burst(ground, Chunk.Earth, 0.15f); }
+            yield return null;
+        }
+        // Held until the throw takes it.
+        for (var t = 0f; go && _pulled == go && t < 4; t += Time.deltaTime)
+        {
+            go.transform.position = hand();
+            yield return null;
+        }
+        if (go && _pulled == go) { Burst(go.transform.position, _pulledKind, 0.6f); Drop(); }
+    }
+
+    // A pulled piece that will not be thrown.
+    static void Drop()
+    {
+        if (!_pulled) { _pulled = null; return; }
+        _live.Remove(_pulled);
+        Object.Destroy(_pulled);
+        _pulled = null;
+    }
+
     // The host's throw: from his hand toward a point, landing there after the given flight time, then on until the ground.
     public static void Throw(Vector3 from, Vector3 target, Chunk k, float secs)
     {
         Prepare();
-        var go = Make(k, from);
+        GameObject go;
+        if (_pulled && _pulledKind == k) { go = _pulled; go.transform.position = from; _pulled = null; }
+        else { Drop(); go = Make(k, from); }
         Core.Log($"throw {k} {go.name} {Vector3.Distance(from, target):0} m");
         var g = _gen;
         Core.Coro(Fly(go, from, target, k, secs), () => Core.InGame && g == _gen).RunCoro();
@@ -195,6 +250,7 @@ public static class Boulders
     {
         var vel = (target - from) / secs + Vector3.up * (0.5f * G * secs);
         var spin = Random.onUnitSphere * Random.Range(160f, 320f);
+        var rot0 = go.transform.rotation;
         var p = from;
         var big = k is Chunk.Tree ? 2.4f : k is Chunk.Log ? 1.6f : 1.3f;
         var hitMe = false;
@@ -205,7 +261,7 @@ public static class Boulders
             vel += Vector3.down * G * dt;
             p += vel * dt;
             go.transform.position = p;
-            go.transform.rotation = Quaternion.Euler(spin * t);
+            go.transform.rotation = Quaternion.Euler(spin * t) * rot0;
             // Trees in its path burst and fall; nothing slows it.
             foreach (var c in Physics.OverlapSphere(p, big, ~0, QueryTriggerInteraction.Ignore))
                 if (Trees.TreeOf(c) is { } tr && smashed.Add(tr.Pointer)) Trees.Smash(tr, Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg);
@@ -229,7 +285,7 @@ public static class Boulders
     {
         if (Time.time < _nextHit || Dread.Down || Fling.Flying) return;
         _nextHit = Time.time + 1.2f;
-        Fling.Knock(yaw, dist, damage);
+        Fling.Knock(yaw, dist, damage, false);
     }
 
     // It breaks into pieces of what it was: stones, clods, splinters, a body that drops.

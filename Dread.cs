@@ -156,7 +156,8 @@ public static class Dread
         }
     }
 
-    public static void Burst(float v) => _burst = Mathf.Max(_burst, v);
+    // Static is Slender's alone: the Bigfoot's blows, grabs and roars pass noise: false and leave the screen clean.
+    public static void Burst(float v, bool noise = true) { if (noise) _burst = Mathf.Max(_burst, v); }
 
     public static void Tick()
     {
@@ -197,7 +198,7 @@ public static class Dread
         Disarm(Time.time < _grabEnd);
         if (Time.time < _grabEnd)
         {
-            target = 0.95f;
+            if (_grabNoise) target = 0.95f;
             Hurt(_grabDps * dt);
             // Hanging from his hand wears you out: stamina bleeds away the longer it lasts.
             // The game refills stamina every frame: a ceiling that only falls keeps it going down.
@@ -280,13 +281,16 @@ public static class Dread
 
     public static int GrabHand;
 
-    public static void Grabbed(float secs, float dps, int hand)
+    static bool _grabNoise = true;
+
+    public static void Grabbed(float secs, float dps, int hand, bool noise = true)
     {
         RedLoader.RLog.Msg($"[Cryptids] I am grabbed hand={hand}");
         _grabEnd = Time.time + secs;
         _grabDps = dps;
         GrabHand = hand;
-        Burst(1);
+        _grabNoise = noise;
+        Burst(1, noise);
         Audio.Play(Audio.Sting, 1f);
     }
 

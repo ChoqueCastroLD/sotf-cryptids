@@ -14,7 +14,7 @@ public static class Fling
     public static bool Flying { get; private set; }
 
     // Knocked onto the back and slid along the ground.
-    public static void Knock(float yaw, float dist, int damage)
+    public static void Knock(float yaw, float dist, int damage, bool noise = true)
     {
         if (!LocalPlayer.Transform || Dread.Down) return;
         var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
@@ -22,13 +22,13 @@ public static class Fling
         Down(damage);
         LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 1f);
         Audio.Play(Audio.Thump, 1f);
-        Dread.Burst(0.8f);
+        Dread.Burst(0.8f, noise);
         var g = ++_gen;
         Core.Coro(Slide(dir, Reach(dir, dist), 0.45f, 0.4f, 0, g), () => Core.InGame && g == _gen).RunCoro();
     }
 
     // Thrown: flies in an arc and slams into the trunk at the target, then lies at its foot.
-    public static void Throw(Vector3 at, int damage)
+    public static void Throw(Vector3 at, int damage, bool noise = true)
     {
         if (!LocalPlayer.Transform || Dread.Down) return;
         var p = LocalPlayer.Transform.position;
@@ -37,18 +37,18 @@ public static class Fling
         var dir = to.normalized;
         var dist = Mathf.Max(0, Reach(dir, to.magnitude - 0.7f));
         Core.Log($"thrown {dist:0.0}/{to.magnitude:0.0} m by {(Reach(dir, to.magnitude - 0.7f) < to.magnitude - 1.5f ? HitName(dir, to.magnitude) : "-")}");
-        Dread.Burst(1f);
+        Dread.Burst(1f, noise);
         var g = ++_gen;
-        Core.Coro(Hurl(dir, dist, damage, g), () => Core.InGame && g == _gen).RunCoro();
+        Core.Coro(Hurl(dir, dist, damage, g, noise), () => Core.InGame && g == _gen).RunCoro();
     }
 
-    static IEnumerator Hurl(Vector3 dir, float dist, int damage, int g)
+    static IEnumerator Hurl(Vector3 dir, float dist, int damage, int g, bool noise)
     {
         yield return Slide(dir, dist, Mathf.Clamp(dist / 17f, 0.3f, 1.1f), Mathf.Min(2f, dist * 0.18f), 1, g);
         Down(damage);
         LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 1.4f);
         Audio.Play(Audio.Thump, 1f);
-        Dread.Burst(1.2f);
+        Dread.Burst(1.2f, noise);
     }
 
     // How far the body can travel before it would go into a wall or rock.

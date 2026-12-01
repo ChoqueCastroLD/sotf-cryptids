@@ -30,6 +30,9 @@ public class BfModel
         public Vector3[] RestP;
         public Quaternion[] RestQ;
         public Dictionary<string, Clip> Clips = new();
+        // Per submesh: skin (0), eyes (1) or fur (2); the body region it covers; fur caked with mud.
+        public int[] Kind, Region;
+        public bool[] Mud;
     }
 
     static Data _d;
@@ -104,6 +107,7 @@ public class BfModel
         mesh.uv = uv;
         mesh.boneWeights = bw;
         mesh.bindposes = bind;
+        subs = Split(v, subs, d0);
         mesh.subMeshCount = subs.Length;
         for (var s = 0; s < subs.Length; s++) mesh.SetTriangles(subs[s], s);
         mesh.RecalculateTangents();
@@ -111,6 +115,49 @@ public class BfModel
         Object.DontDestroyOnLoad(mesh);
         d0.Mesh = mesh;
         return _d = d0;
+    }
+
+    public const int Regions = 8;
+
+    // Skin and fur are cut into body regions (so each can bleed on its own), and the fur below the knees
+    // into its own pieces (caked with mud). The eyes stay submesh 1.
+    static int[][] Split(Vector3[] v, int[][] subs, Data d)
+    {
+        float lo = v.Min(x => x.y), hi = v.Max(x => x.y);
+        Vector3 C(int[] t, int i) => (v[t[i]] + v[t[i + 1]] + v[t[i + 2]]) / 3;
+        // The regions: k-means over the skin and fur triangles, seeded the same on every machine.
+        var pts = new List<Vector3>();
+        foreach (var sm in new[] { 0, 2 }) for (var i = 0; i < subs[sm].Length; i += 3) pts.Add(C(subs[sm], i));
+        var cen = Enumerable.Range(0, Regions).Select(k => pts[(int)((k + 0.5f) / Regions * pts.Count)]).ToArray();
+        int Near(Vector3 p)
+        {
+            var best = 0; var bd = float.MaxValue;
+            for (var k = 0; k < Regions; k++) { var dd = (p - cen[k]).sqrMagnitude; if (dd < bd) { bd = dd; best = k; } }
+            return best;
+        }
+        for (var it = 0; it < 8; it++)
+        {
+            var sum = new Vector3[Regions]; var n = new int[Regions];
+            foreach (var p in pts) { var k = Near(p); sum[k] += p; n[k]++; }
+            for (var k = 0; k < Regions; k++) if (n[k] > 0) cen[k] = sum[k] / n[k];
+        }
+        var parts = new Dictionary<(int kind, int region, bool mud), List<int>>();
+        foreach (var sm in new[] { 0, 2 })
+            for (var i = 0; i < subs[sm].Length; i += 3)
+            {
+                var c = C(subs[sm], i);
+                var key = (sm, Near(c), sm == 2 && (c.y - lo) / (hi - lo) < 0.27f);
+                if (!parts.TryGetValue(key, out var l)) parts[key] = l = new List<int>();
+                l.Add(subs[sm][i]); l.Add(subs[sm][i + 1]); l.Add(subs[sm][i + 2]);
+            }
+        var keys = parts.Keys.OrderBy(k => k.kind).ThenBy(k => k.region).ThenBy(k => k.mud).ToList();
+        // Eyes at 1, as before.
+        var order = new List<(int kind, int region, bool mud)> { keys[0], (1, -1, false) };
+        order.AddRange(keys.Skip(1));
+        d.Kind = order.Select(k => k.kind).ToArray();
+        d.Region = order.Select(k => k.region).ToArray();
+        d.Mud = order.Select(k => k.mud).ToArray();
+        return order.Select(k => k.kind == 1 ? subs[1] : parts[k].ToArray()).ToArray();
     }
 
     static readonly Dictionary<string, Texture2D> Texs = new();
@@ -126,18 +173,68 @@ public class BfModel
     }
 
     static Material[] _mats;
+    // Skin by blood level; fur by mud and blood level.
+    static Texture2D[] _skinTex;
+    static Texture2D[,] _furTex;
 
-    // Skin from the cannibal skin shader, fur from the game's alpha-tested fur suit, eyes glowing red.
+    // Wounds: each heavy loss of health opens one more. They fall on the regions in a fixed order, two per region,
+    // so a dying Bigfoot is soaked. Same order on every machine.
+    public const int Wounds = Regions * 2;
+    static readonly int[] WoundOrder = { 3, 6, 1, 4, 7, 0, 5, 2 };
+    static int _wounds;
+    public static int WoundCount => _wounds;
+
+    public static void Bleed(int wounds)
+    {
+        wounds = Mathf.Clamp(wounds, 0, Wounds);
+        if (wounds == _wounds) return;
+        _wounds = wounds;
+        if (_mats != null && _mats.All(m => m) && _d != null) Dress();
+    }
+
+    static int Level(int region)
+    {
+        if (region < 0) return 0;
+        var slot = Array.IndexOf(WoundOrder, region);
+        return (_wounds > slot ? 1 : 0) + (_wounds > slot + Regions ? 1 : 0);
+    }
+
+    static void Dress()
+    {
+        for (var i = 0; i < _mats.Length; i++)
+        {
+            var kind = _d.Kind[i];
+            if (kind == 1) continue;
+            var lv = Level(_d.Region[i]);
+            var m = _mats[i];
+            m.SetTexture("_BaseColorMap", kind == 0 ? _skinTex[lv] : _furTex[_d.Mud[i] ? 1 : 0, lv]);
+            // Fresh blood is wet.
+            var wet = lv == 0 ? 0.08f : lv == 1 ? 0.3f : 0.45f;
+            foreach (var n in new[] { "_Smoothness", "Smoothness" }) if (m.HasProperty(n)) m.SetFloat(n, wet);
+            if (m.HasProperty("_SmoothnessRemapMax")) m.SetFloat("_SmoothnessRemapMax", Mathf.Max(0.1f, wet));
+        }
+    }
+
+    // Skin, fur and eyes: one material per part of the mesh, all made from the three bases.
     public static Material[] Materials(Material skin, Material fur, Material eye)
     {
         if (_mats != null && _mats.All(m => m)) return _mats;
+        var d = Load();
+        var (s, h, e) = Bases(skin, fur, eye);
+        _mats = d.Kind.Select((k, i) => k == 1 ? e : Keep(new Material(k == 0 ? s : h) { name = $"Bigfoot_{(k == 0 ? "Skin" : "Fur")}_{d.Region[i]}{(d.Mud[i] ? "_Mud" : "")}" })).ToArray();
+        Dress();
+        return _mats;
+    }
+
+    static Material Keep(Material m) { Object.DontDestroyOnLoad(m); return m; }
+
+    static (Material, Material, Material) Bases(Material skin, Material fur, Material eye)
+    {
         var s = new Material(skin) { name = "Bigfoot_Skin" };
-        s.SetTexture("_BaseColorMap", Tex("bf_skin.jpg"));
         if (s.HasProperty("_NormalMap")) s.SetTexture("_NormalMap", null);
         if (s.HasProperty("_MaskMap")) s.SetTexture("_MaskMap", null);
         s.SetColor("_BaseColor", Color.white);
         var h = new Material(fur) { name = "Bigfoot_Fur" };
-        h.SetTexture("_BaseColorMap", Tex("bf_strands.png"));
         if (h.HasProperty("_NormalMap")) h.SetTexture("_NormalMap", null);
         if (h.HasProperty("_MaskMap")) h.SetTexture("_MaskMap", null);
         h.SetColor("_BaseColor", Color.white);
@@ -151,7 +248,7 @@ public class BfModel
         if (e.HasProperty("_BaseColorMap")) e.SetTexture("_BaseColorMap", Tex("bf_eye.jpg"));
         e.SetColor("_BaseColor", new Color(1, 0.15f, 0.08f));
         if (e.HasProperty("_EmissiveColor")) { e.EnableKeyword("_EMISSIVE_COLOR"); e.SetColor("_EmissiveColor", new Color(1, 0.05f, 0.02f) * 300f); }
-        // Matte, dry fur and skin.
+        // Matte, dry fur and skin. The game's own blood and dirt layers stay off: this mesh has none of their masks.
         foreach (var m in new[] { s, h })
         {
             m.DisableKeyword("_MASKMAP");
@@ -159,13 +256,96 @@ public class BfModel
             m.DisableKeyword("_NORMALMAP_TANGENT_SPACE");
             foreach (var n in new[] { "_Smoothness", "Smoothness", "_DirtSmoothness" }) if (m.HasProperty(n)) m.SetFloat(n, 0.08f);
             if (m.HasProperty("_EnableDirt")) m.SetFloat("_EnableDirt", 0);
+            if (m.HasProperty("_BloodVisibility")) m.SetFloat("_BloodVisibility", 0);
             if (m.HasProperty("_SmoothnessRemapMin")) m.SetFloat("_SmoothnessRemapMin", 0);
             if (m.HasProperty("_SmoothnessRemapMax")) m.SetFloat("_SmoothnessRemapMax", 0.1f);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0);
             if (m.HasProperty("_SpecularColor")) m.SetColor("_SpecularColor", new Color(0.04f, 0.04f, 0.04f));
         }
-        foreach (var m in new[] { s, h, e }) Object.DontDestroyOnLoad(m);
-        return _mats = new[] { s, e, h };
+        foreach (var m in new[] { s, h, e }) Keep(m);
+        if (_skinTex == null || !_skinTex.All(t => t) || !_furTex.Cast<Texture2D>().All(t => t))
+        {
+            _skinTex = new Texture2D[3];
+            _furTex = new Texture2D[2, 3];
+            for (var lv = 0; lv < 3; lv++)
+            {
+                _skinTex[lv] = Paint("bf_skin.jpg", false, lv);
+                for (var mud = 0; mud < 2; mud++) _furTex[mud, lv] = Paint("bf_strands.png", mud == 1, lv);
+            }
+        }
+        return (s, h, e);
+    }
+
+    // A texture muddied and bloodied in patches: made once per session, the first time he is seen.
+    static Texture2D Paint(string file, bool mud, int blood)
+    {
+        if (!mud && blood == 0) return Tex(file);
+        var t = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = $"Bigfoot_{file}_{(mud ? "mud" : "")}{blood}" };
+        ImageConversion.LoadImage(t, Read(file), false);
+        var px = t.GetPixels32();
+        int w = t.width, hgt = t.height;
+        var noise = Noise();
+        // Blood covers more at the second level.
+        var cut = blood == 1 ? 0.58f : 0.36f;
+        for (var y = 0; y < hgt; y++)
+        for (var x = 0; x < w; x++)
+        {
+            var i = y * w + x;
+            var c = px[i];
+            float r = c.r / 255f, g = c.g / 255f, b = c.b / 255f;
+            var lum = (r + g + b) / 3;
+            float u = (float)x / w, v = (float)y / hgt;
+            if (mud)
+            {
+                var m = 0.45f + 0.4f * Sample(noise, u * 3, v * 3);
+                r = Mathf.Lerp(r, 0.2f + lum * 0.4f, m); g = Mathf.Lerp(g, 0.15f + lum * 0.33f, m); b = Mathf.Lerp(b, 0.1f + lum * 0.25f, m);
+            }
+            if (blood > 0)
+            {
+                var n = Sample(noise, u * 5 + 0.37f, v * 5 + 0.61f) * 0.75f + Sample(noise, u * 19, v * 19) * 0.25f;
+                var a = Mathf.Clamp01((n - cut) / 0.1f) * (blood == 1 ? 0.8f : 0.92f);
+                r = Mathf.Lerp(r, 0.16f + lum * 0.55f, a); g = Mathf.Lerp(g, 0.01f + lum * 0.05f, a); b = Mathf.Lerp(b, 0.01f + lum * 0.04f, a);
+            }
+            px[i] = new Color32((byte)(r * 255), (byte)(g * 255), (byte)(b * 255), c.a);
+        }
+        t.SetPixels32(px);
+        t.wrapMode = TextureWrapMode.Clamp;
+        t.Apply(true, true);
+        Object.DontDestroyOnLoad(t);
+        return t;
+    }
+
+    static float[] _noise;
+    const int NoiseSize = 128;
+
+    // Tileable value noise, two octaves.
+    static float[] Noise()
+    {
+        if (_noise != null) return _noise;
+        var rnd = new System.Random(52);
+        float[] Grid(int n) { var a = new float[n * n]; for (var i = 0; i < a.Length; i++) a[i] = (float)rnd.NextDouble(); return a; }
+        var g1 = Grid(8); var g2 = Grid(32);
+        float Smooth(float[] g, int n, float u, float v)
+        {
+            u *= n; v *= n;
+            int x0 = (int)u % n, y0 = (int)v % n, x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
+            float fx = u - (int)u, fy = v - (int)v;
+            fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+            return Mathf.Lerp(Mathf.Lerp(g[y0 * n + x0], g[y0 * n + x1], fx), Mathf.Lerp(g[y1 * n + x0], g[y1 * n + x1], fx), fy);
+        }
+        _noise = new float[NoiseSize * NoiseSize];
+        for (var y = 0; y < NoiseSize; y++)
+        for (var x = 0; x < NoiseSize; x++)
+            _noise[y * NoiseSize + x] = Smooth(g1, 8, (float)x / NoiseSize, (float)y / NoiseSize) * 0.65f + Smooth(g2, 32, (float)x / NoiseSize, (float)y / NoiseSize) * 0.35f;
+        return _noise;
+    }
+
+    static float Sample(float[] n, float u, float v)
+    {
+        u = (u % 1 + 1) % 1 * NoiseSize; v = (v % 1 + 1) % 1 * NoiseSize;
+        int x0 = (int)u % NoiseSize, y0 = (int)v % NoiseSize, x1 = (x0 + 1) % NoiseSize, y1 = (y0 + 1) % NoiseSize;
+        float fx = u - (int)u, fy = v - (int)v;
+        return Mathf.Lerp(Mathf.Lerp(n[y0 * NoiseSize + x0], n[y0 * NoiseSize + x1], fx), Mathf.Lerp(n[y1 * NoiseSize + x0], n[y1 * NoiseSize + x1], fx), fy);
     }
 
     public readonly GameObject Root;
@@ -221,7 +401,8 @@ public class BfModel
             if (!line) return;
             _glow = new Material(line.sharedMaterial) { name = "Bigfoot_EyeGlow" };
             _glow.SetTexture("_UnlitColorMap", Texture2D.whiteTexture);
-            _glow.SetColor("_UnlitColor", new Color(9f, 0.35f, 0.12f, 1f));
+            // Kept low: a bright HDR red blooms and tonemaps toward pink.
+            _glow.SetColor("_UnlitColor", new Color(2.4f, 0f, 0f, 1f));
             Object.DontDestroyOnLoad(_glow);
         }
         // The eyeballs in head space, through the head's bind pose: left of the midline and right of it.
@@ -282,6 +463,28 @@ public class BfModel
     // Root bones are kept in place: the body is moved by the game, never by the clip.
     static bool InPlace(string bone) => bone == "Root";
 
+    // A still pose laid over one bone and everything below it (a holding arm, a flinch), at a weight.
+    public class Layer
+    {
+        public Clip Pose;
+        public bool[] Mask;
+        public float Weight;
+    }
+
+    public readonly List<Layer> Layers = new();
+
+    public Layer AddLayer(string clip, string bone)
+    {
+        if (!_data.Clips.TryGetValue(clip, out var c) || !_idx.TryGetValue(bone, out var root)) return null;
+        var mask = new bool[Bones.Length];
+        for (var i = 0; i < mask.Length; i++)
+            for (var j = i; j >= 0; j = _data.Parent[j])
+                if (j == root) { mask[i] = true; break; }
+        var l = new Layer { Pose = c, Mask = mask };
+        Layers.Add(l);
+        return l;
+    }
+
     public void Tick(float dt)
     {
         if (_cur == null) return;
@@ -298,6 +501,13 @@ public class BfModel
                 Sample(_prev, b, i, out var pp, out var pq);
                 p = Vector3.Lerp(pp, p, _blend);
                 q = Quaternion.Slerp(pq, q, _blend);
+            }
+            foreach (var l in Layers)
+            {
+                if (l.Weight <= 0 || !l.Mask[i]) continue;
+                Sample(l.Pose, 0, i, out var lp, out var lq);
+                p = Vector3.Lerp(p, lp, l.Weight);
+                q = Quaternion.Slerp(q, lq, l.Weight);
             }
             if (InPlace(_data.Names[i])) p = _data.RestP[i];
             Bones[i].localPosition = p;

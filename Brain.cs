@@ -213,11 +213,11 @@ public static class Brain
     static bool _standoff;
     static float _nextShrug, _baseHp;
 
-    // The body under him is a cannibal with ~100 health, healed back every frame. A blow that would kill it
-    // outright (explosives, heavy shots) is taken straight off his own health instead, and the body never dies.
+    // The body under him is a cannibal with ~100 health. Every blow on it comes straight off his own health,
+    // so the body never loses any (several shots in one frame used to kill it and leave a corpse on the ground).
     public static bool Absorb(VailActor a, float dmg)
     {
-        if (S == null || !S.A || S.A.Pointer != a.Pointer || dmg < a.GetHealth() - 1) return false;
+        if (S == null || !S.A || S.A.Pointer != a.Pointer) return false;
         Hit(dmg);
         return true;
     }

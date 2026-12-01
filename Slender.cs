@@ -541,7 +541,16 @@ public class Carry
     GameObject _hook;
     ConfigurableJoint _joint;
 
-    public static Rigidbody HeadOf(VailActor v) => v ? v.GetComponentsInChildren<Rigidbody>(true).FirstOrDefault(r => r.name == "C1:C_head0_SC") : null;
+    // Cannibals' head bone, or for other bodies (Kelvin, Virginia, deer) the first bone named like a head or neck.
+    public static Rigidbody HeadOf(VailActor v)
+    {
+        if (!v) return null;
+        // Not the hit boxes ("headCollision"): the ragdoll's own bones.
+        var rbs = v.GetComponentsInChildren<Rigidbody>(true).Where(r => !r.name.Contains("Collision") && !r.name.Contains("Collider")).ToArray();
+        return rbs.FirstOrDefault(r => r.name == "C1:C_head0_SC")
+               ?? rbs.FirstOrDefault(r => r.name.ToLowerInvariant().Contains("head"))
+               ?? rbs.FirstOrDefault(r => r.name.ToLowerInvariant().Contains("neck"));
+    }
 
     public static Carry Attach(VailActor v, Vector3 at, float slack = 0, Vector3? headAt = null)
     {

@@ -52,3 +52,30 @@ static class TreeKnock
         Net.Ask(Net.Req.Knock);
     }
 }
+
+// The hidden bodies under the Slender Man and the Bigfoot can never die by the game's own hand (pellets in one frame,
+// fire, falls, drain): their lives are kept by Brain and BfBrain, and they only go down through their own deaths there
+// (the Slender Man's lets go of the body before killing it; the Bigfoot's only removes it). A dead body would lie on the ground as a corpse anyone could pick up.
+static class Bodies
+{
+    // Only while held: the Slender Man's real death lets go of the body first, then kills it (ForceDeath).
+    public static bool Ours(VailActor a) =>
+        a && Core.Held.Contains(a.Pointer) && (Slender.Local is { A: var s } && s && s.Pointer == a.Pointer || Bigfoot.Local is { A: var b } && b && b.Pointer == a.Pointer);
+}
+
+[HarmonyPatch(typeof(VailActor), nameof(VailActor.SetDead))]
+static class BodiesNeverDie
+{
+    static bool Prefix(VailActor __instance, bool dead)
+    {
+        if (!dead || !Bodies.Ours(__instance)) return true;
+        __instance.DamageActor(-(__instance.GetMaxHealth() - __instance.GetHealth()), true);
+        return false;
+    }
+}
+
+[HarmonyPatch(typeof(VailActor), nameof(VailActor.DrainHealth))]
+static class BodiesNoDrain
+{
+    static bool Prefix(VailActor __instance) => !Bodies.Ours(__instance);
+}
