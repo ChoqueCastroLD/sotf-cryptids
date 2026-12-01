@@ -233,8 +233,12 @@ public static class Ragdolls
             var vel = (p - last) / Mathf.Max(Time.deltaTime, 0.001f);
             last = p;
             var yaw = Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg;
-            foreach (var c in Physics.OverlapSphere(p, 1.1f, ~0, QueryTriggerInteraction.Ignore))
-                if (Trees.TreeOf(c) is { } tr && smashed.Add(tr.Pointer)) Trees.Smash(tr, yaw);
+            if (smashed.Count == 0 && Time.frameCount % 3 == 0)
+            {
+                var n = Physics.OverlapSphereNonAlloc(p, 1.1f, Boulders.Near, ~0, QueryTriggerInteraction.Ignore);
+                for (var i = 0; i < n && smashed.Count == 0; i++)
+                    if (Trees.TreeOf(Boulders.Near[i]) is { } tr && smashed.Add(tr.Pointer) && Trees.Thrown.Take()) Trees.Smash(tr, yaw);
+            }
             if (!hitMe && LocalPlayer.Transform && t > 0.15f && Vector3.Distance(LocalPlayer.Transform.position + Vector3.up, p) < 1.9f)
             {
                 hitMe = true;

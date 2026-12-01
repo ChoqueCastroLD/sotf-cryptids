@@ -218,7 +218,7 @@ public class Net : Packets.NetEvent
                 if (s != null && s.A) SlenderHead.Drop(s.Pos);
                 break;
             case Cryptids.Fx.Death:
-                if (s != null && s.A) Lightning.Strike(s.Pos);
+                if (s != null && s.A) { Lightning.Strike(s.Pos); s.Crumble(); }
                 Audio.Play(Audio.Scream, 0.3f + 0.7f * near, Audio.Toward(s));
                 Dread.Burst(1.3f * near);
                 break;

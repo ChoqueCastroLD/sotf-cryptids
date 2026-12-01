@@ -88,6 +88,7 @@
       <Reference Include="Sons.VFX">
         <HintPath>$(GameDir)\_RedLoader\Game\Sons.VFX.dll</HintPath>
       </Reference>
+      <Reference Include="Sons.Ragdoll"><HintPath>$(GameDir)\_RedLoader\Game\Sons.Ragdoll.dll</HintPath></Reference>
       <Reference Include="Sons.Weapon">
         <HintPath>$(GameDir)\_RedLoader\Game\Sons.Weapon.dll</HintPath>
       </Reference>

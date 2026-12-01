@@ -105,7 +105,8 @@ public static class BfBrain
         _cleaned = true;
         _baseHp = a.GetHealth();
         var n = Mathf.Max(1, Core.Players.Count(x => x.t));
-        _max = _hp = 1000f * (1 + 0.6f * (n - 1)) * (1 + 0.25f * D.BfDefeats);
+        _max = _hp = 300f * (1 + 0.6f * (n - 1)) * (1 + 0.25f * D.BfDefeats);
+        _hurt = 0;
         _dying = false;
         _awaySince = -1;
         BfNet.Fx(BfFx.Wound, 0, 0);
@@ -163,6 +164,7 @@ public static class BfBrain
 
     static void Run(int g, bool resumed)
     {
+        _air = false;
         _beat = Time.time;
         Core.Coro(Fight(g, resumed), () =>
         {
@@ -213,7 +215,7 @@ public static class BfBrain
         {
             if (b.A.IsDead()) { Rebody(); return; }
             // The fight never just stops: nothing has driven him for a while (the longest wait is a roar), so the next round starts.
-            if (Time.time - _beat > 10) { Core.Log($"bigfoot: fight stalled, next round | {b.Describe()}"); LetGo(false); Run(++_gen, true); }
+            if (Time.time - _beat > 10 && !_paused) { Core.Log($"bigfoot: fight stalled, next round | {b.Describe()}"); LetGo(false); Run(++_gen, true); }
         }
         if (!Core.Held.Contains(b.Ptr)) Core.Freeze(b.A);
         // The hidden body never really gets hurt: what it loses comes off his own health.
@@ -235,11 +237,25 @@ public static class BfBrain
     public static bool Absorb(VailActor a, float dmg)
     {
         if (B == null || !B.A || B.Ptr != a.Pointer) return false;
+        if (dmg > 0 && D.BfStage == BfStage.Fight && !_dying)
+        {
+            // Everyone sees him jolt: the part and the side of the blow if it was struck on this machine, else the chest
+            // toward the nearest player.
+            var recent = Time.time - BfHitbox.LastAt < 0.3f;
+            var part = recent ? BfHitbox.LastPart : -1;
+            var near = Target().t;
+            var dir = recent ? BfHitbox.LastDir : near ? Core.Flat(B.Pos - near.position).normalized : -Core.Flat(B.A.transform.forward).normalized;
+            var heavy = recent && BfHitbox.LastHeavy || dmg >= 30;
+            var yaw = Mathf.RoundToInt(Mathf.Repeat(Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, 360));
+            BfNet.Fx(BfFx.Flinch, (ulong)(part + 1), (heavy ? 1000000 : 0) + Mathf.Min(999, Mathf.RoundToInt(dmg)) * 1000 + yaw % 360);
+            if (!recent) B.Kick(part, dir, dmg, heavy, false);
+        }
         Hit(dmg);
         return true;
     }
 
-    static float _nextFlinch;
+    static float _nextFlinch, _hurt, _burst, _burstAt;
+    static bool _air, _paused;
 
     static void Hit(float dmg)
     {
@@ -249,12 +265,26 @@ public static class BfBrain
         if (_holdsPlayer) { BfNet.Fx(BfFx.Strike, _heldId, Mathf.Min(dmg, 25)); return; }
         if (b.HeldActor && !b.HeldActor.IsDead()) { b.HeldActor.DamageActor(Mathf.Min(dmg, 40), false); return; }
         _hp -= dmg;
-        if (Time.time >= _nextFlinch) { _nextFlinch = Time.time + 0.9f; BfNet.Fx(BfFx.Flinch, 0, dmg >= 35 ? 1 : 0); }
         // Each heavy loss of health opens one more wound, on every machine.
         var w = Mathf.FloorToInt((1 - Mathf.Max(0, _hp) / _max) * BfModel.Wounds);
         if (w > BfModel.WoundCount) BfNet.Fx(BfFx.Wound, 0, w);
-        if (dmg >= 60 && Time.time >= _nextStagger) { _nextStagger = Time.time + 12; _force = 100; }
-        if (_hp <= 0) Die();
+        if (_hp <= 0) { Die(); return; }
+        // He reels: every fifth of his health, or a hard burst (a shotgun blast, an explosion, a power swing).
+        if (Time.time - _burstAt > 0.3f) _burst = 0;
+        _burst += dmg;
+        _burstAt = Time.time;
+        _hurt += dmg;
+        if ((_hurt >= _max * 0.2f || _burst >= 45) && Time.time >= _nextStagger)
+        {
+            _blastHit = _burst >= 45;
+            _hurt = 0;
+            _burst = 0;
+            _nextStagger = Time.time + 7;
+            _force = 100;
+            // Cut short whatever he was doing (not in the middle of a leap: that lands first, then he reels).
+            if (_paused) Core.Coro(Staggered(), () => Core.InGame).RunCoro();
+            else if (!_air && Fighting) { LetGo(false); Run(++_gen, true); }
+        }
     }
 
     public static void BreakFree(ulong player) => _freed.Add(player);
@@ -275,6 +305,7 @@ public static class BfBrain
         var count = 0;
         while (Fighting)
         {
+            if (Stagger()) { yield return Staggered(); if (!Fighting) yield break; }
             var r = PickRound(last);
             if (_force >= 0 && _force < 100) { r = (Round)_force; _force = -1; }
             last = r;
@@ -394,7 +425,7 @@ public static class BfBrain
     // ---- barrage: he runs a wide circle and throws at them, never letting anyone hide.
     static IEnumerator Barrage()
     {
-        var throws = Random.Range(5, 8);
+        var throws = Random.Range(4, 6);
         var yaw = Yaw(Core.Flat(B.Pos - Center()));
         var dirSign = Random.value < 0.5f ? 1 : -1;
         for (var i = 0; i < throws && Fighting; i++)
@@ -408,7 +439,9 @@ public static class BfBrain
             }
             var t = Up().OrderBy(_ => Random.value).FirstOrDefault();
             if (!t.t) continue;
-            var kind = (Chunk)Random.Range(0, 4);
+            // Mostly rocks and clods; a log or a whole tree now and then (they cost the most to throw).
+            var roll = Random.value;
+            var kind = roll < 0.45f ? Chunk.Rock : roll < 0.8f ? Chunk.Earth : roll < 0.93f ? Chunk.Log : Chunk.Tree;
             yield return ThrowAt(t, kind);
         }
     }
@@ -489,12 +522,14 @@ public static class BfBrain
             const float flight = 1.3f, peak = 10f;
             Anim(BfAnim.JumpLoop, true);
             var rot = Face(from, to);
+            _air = true;
             for (var k = 0f; k < 1 && Fighting; k += Time.deltaTime / flight)
             {
                 var p = Vector3.Lerp(from, to, k) + Vector3.up * (4 * peak * k * (1 - k));
                 B.A.SetPositionAndRotation(p, rot, true);
                 yield return null;
             }
+            _air = false;
             if (!Fighting) yield break;
             B.A.SetPositionAndRotation(to, rot, true);
             Anim(BfAnim.Land);
@@ -768,13 +803,29 @@ public static class BfBrain
     // A big hit makes him rock back for a moment.
     static bool Stagger() => _force == 100;
 
+    // How he reels: a blast doubles him over behind his arms, a hit on the run trips him to one knee,
+    // otherwise he staggers back or shakes off the pain. (Cut a little short: the fight goes on from the blend.)
+    static bool _blastHit;
+
     static IEnumerator Staggered()
     {
         _force = -1;
         LetGo(false);
-        Anim(BfAnim.Stagger);
+        var b = B;
+        var running = b != null && b.Speed > 4;
+        BfAnim a;
+        float secs;
+        if (_blastHit) { a = BfAnim.Blast; secs = 3.4f; }
+        else if (running) { a = BfAnim.Reel; secs = 2.6f; }
+        else if (Random.value < 0.5f) { a = BfAnim.Stagger; secs = 2.4f; }
+        else { a = BfAnim.Pain; secs = 2.8f; }
+        _blastHit = false;
+        Anim(a);
         BfNet.Fx(BfFx.Stagger, 0, 0);
-        yield return new WaitForSeconds(Mathf.Min(2.5f, Bigfoot.Length(BfAnim.Stagger)));
+        Core.Log($"bigfoot reels: {a}");
+        var until = Time.time + Mathf.Min(secs, Bigfoot.Length(a));
+        // He stays where he is while he reels.
+        while (Time.time < until && Fighting) yield return null;
     }
 
     // He runs a circle around them from one radius to another.
@@ -825,6 +876,7 @@ public static class BfBrain
     public static void End()
     {
         _gen++;
+        _paused = false;
         LetGo(false);
         var a = B?.A;
         Bigfoot.Drop();
@@ -842,7 +894,7 @@ public static class BfBrain
     {
         _gen++;
         _chops = 0;
-        _dying = _spawning = false;
+        _dying = _spawning = _paused = _air = false;
         _force = -1;
         _freed.Clear();
         Retired.Clear();
@@ -895,6 +947,10 @@ public static class BfBrain
     }
 
     static float _nextSmash;
+    static readonly Trees.Budget SmashBudget = new();
+
+    // (The host's own budget: what he knocks down by running, leaping and swiping.)
+    static bool SmashToken() => SmashBudget.Take();
 
     // One frame of walking/running toward a point on the ground. False when water or a cliff stops him.
     static float _stuckSince, _lastRefused = -9;
@@ -922,10 +978,10 @@ public static class BfBrain
         var rot = turn ? Quaternion.RotateTowards(b.A.transform.rotation, Quaternion.LookRotation(dir), 300 * Time.deltaTime) : b.A.transform.rotation;
         b.A.SetPositionAndRotation(next, rot, true);
         // Nothing stops him: trees he runs into break and fall.
-        if (speed > 5.5f && Time.time >= _nextSmash)
+        if (speed > 6.5f && Time.time >= _nextSmash)
         {
-            _nextSmash = Time.time + 0.25f;
-            if (Physics.SphereCast(next + Vector3.up * 2, 1.2f, dir, out var h, 2.5f, ~0, QueryTriggerInteraction.Ignore) && Trees.TreeOf(h.collider) is { } tree)
+            _nextSmash = Time.time + 0.5f;
+            if (Physics.SphereCast(next + Vector3.up * 2, 1.2f, dir, out var h, 2.5f, ~0, QueryTriggerInteraction.Ignore) && Trees.TreeOf(h.collider) is { } tree && SmashToken())
                 BfNet.Fx(BfFx.Smash, Trees.Pack(tree.position), Yaw(dir));
         }
         return true;
@@ -934,8 +990,9 @@ public static class BfBrain
     // Trees right around a landing or a blow go down.
     static void SmashAround(Vector3 at, float r)
     {
-        foreach (var t in Trees.Around(at, r).Where(x => x && Core.Flat(x.position - at).magnitude <= r).Take(3))
+        foreach (var t in Trees.Around(at, r).Where(x => x && Core.Flat(x.position - at).magnitude <= r).Take(2))
         {
+            if (!SmashToken()) return;
             var away = Core.Flat(t.position - at);
             BfNet.Fx(BfFx.Smash, Trees.Pack(t.position), away.sqrMagnitude > 0.01f ? Yaw(away) : Random.Range(0, 360f));
         }
@@ -978,6 +1035,9 @@ public static class BfBrain
             case "roar": if (Fighting) { Anim(BfAnim.Roar); BfNet.Fx(BfFx.Roar, 0, 0); } break;
             case "low": if (Fighting) _hp = Mathf.Min(_hp, _max * 0.1f); break;
             case "kill": if (Fighting) Die(); break;
+            // Tests: he stands still (no rounds) until resumed.
+            case "pause": if (Fighting) { _gen++; LetGo(false); _paused = true; } break;
+            case "resume": if (Fighting) { _paused = false; Run(++_gen, true); } break;
             // One move on its own, with the fight loop paused (for tests).
             case "throwrock": case "throwtree": case "throwlog": case "throwearth": case "throwbody": case "throwdeer": case "holdbuddy":
             {

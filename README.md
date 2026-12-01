@@ -85,7 +85,7 @@ While he holds you, you can't swing or use items, and your stamina drains.
 Between rounds he walks straight at whoever is closest and swings. Run far enough (250 m) and he goes back into the forest, and his tree stands again.
 
 ### Health
-About 1000, 60% more for each extra player and 25% more after each defeat. Every hit makes him flinch, and very heavy blows make him stagger. Each wound bleeds into his fur, and his legs are caked in mud.
+300, 60% more for each extra player and 25% more after each defeat. Your hits land on his own body: head shots hurt more, limbs less, and every blow draws blood and jolts him away from it. He reels after every fifth of his health or a hard burst (a shotgun blast, an explosion): he staggers, stumbles mid-run, recoils or clutches his arm. Each wound bleeds into his fur, and his legs are caked in mud.
 
 ### Defeat
 He falls. The tree lies where it fell, and three days later it stands again with him inside.

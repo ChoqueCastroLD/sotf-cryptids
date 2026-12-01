@@ -93,6 +93,24 @@ public static class Trees
     public static object HideReal(Transform root) => Hide(root);
     public static void ShowReal(object real) => Restore(real as Real);
 
+    // A felled tree breaks into dozens of physics pieces, logs and a stump: at most 2 in a row, then one every 8 s.
+    public sealed class Budget
+    {
+        float _tokens = 2, _at;
+
+        public bool Take()
+        {
+            _tokens = Mathf.Min(2, _tokens + (Time.time - _at) / 8);
+            _at = Time.time;
+            if (_tokens < 1) return false;
+            _tokens--;
+            return true;
+        }
+    }
+
+    // What thrown things break on the way (each machine plays its own flights).
+    public static readonly Budget Thrown = new();
+
     // Hit by something huge: it breaks at once and falls along the blow, no chops.
     public static void Smash(Transform root, float yaw)
     {

@@ -10,7 +10,7 @@ namespace Cryptids;
 public enum BfAnim : byte
 {
     Idle, Walk, Run, Sprint, Sneak, Roar, Rage, Combo, SwipeL, SwipeR, Heavy, Slam, Claws, Lift, Toss, Hurl,
-    JumpUp, JumpLoop, Land, Hold, HoldWalk, HoldSwing, Stagger, Die, Look,
+    JumpUp, JumpLoop, Land, Hold, HoldWalk, HoldSwing, Stagger, Die, Look, Reel, Blast, Pain,
 }
 
 // The Bigfoot on this machine: a hidden cannibal body the host moves (it carries the hitboxes and the network sync)
@@ -34,6 +34,7 @@ public class Bigfoot
         [BfAnim.JumpUp] = "B_Jump_Up", [BfAnim.JumpLoop] = "B_Jump_Loop", [BfAnim.Land] = "B_Jump",
         [BfAnim.Hold] = "B_TP_Item_Idle", [BfAnim.HoldWalk] = "B_TP_Walk_Item_v2", [BfAnim.HoldSwing] = "B_TP_ItemHit_R1_4",
         [BfAnim.Stagger] = "B_Shock_Reaction_Long__1_", [BfAnim.Die] = "B_Death_1", [BfAnim.Look] = "B_LookAround",
+        [BfAnim.Reel] = "B_RamRun_Failure", [BfAnim.Blast] = "B_Mocap_Explosion_Reaction_Fix", [BfAnim.Pain] = "B_Trap_HandBreak_v1",
     };
 
     public readonly VailActor A;
@@ -43,12 +44,22 @@ public class Bigfoot
     float _nextHide;
     Vector3 _lastPos;
     float _speed;
+    public float Speed => _speed;
     BfAnim _act = BfAnim.Idle;
     bool _acting, _actLoop;
     // Layers: the right arm that carries someone while the legs walk; a flinch that covers his face when hit.
     BfModel.Layer _arm, _cover, _cower;
     float _flinchAt = -10;
     bool _flinchHeavy;
+    BfHitbox _hits;
+    float _poseDt;
+    int _poseFrame;
+    public BfHitbox Hits => _hits;
+    Transform[] _spine;
+    // The jolt of the last blow: his body gives in the direction it came from, then springs back.
+    Vector3 _kAxis = Vector3.right;
+    float _kPeak, _kAt = -10, _kLimbPeak, _localKick = -10, _nextGrunt;
+    Transform _kLimb;
     public bool Holding, Dead;
     // Who hangs from his hand: a player id, or a companion actor (moved by the host).
     public ulong HeldPlayer;
@@ -107,6 +118,8 @@ public class Bigfoot
         BfModel.Read ??= Assets.Bytes;
         M = new BfModel(_skin, _fur, _eye, Height);
         Hide();
+        _hits = new BfHitbox(M, A, _cloak);
+        _spine = new[] { M.Bone("Spine1"), M.Bone("Spine2"), M.Bone("Neck"), M.Bone("Head") };
         A.transform.localScale = Vector3.one * Scale;
         if (A.GetAnimator() is { } an) an.applyRootMotion = false;
         Place();
@@ -127,8 +140,64 @@ public class Bigfoot
     // Anything the cannibal body draws (its skin, its LODs and death ragdoll, a weapon the game hands it later) stays off.
     void Hide() => _cloak.Hide(A, M != null && M.Root ? M.Root.transform : null);
 
+    // Which of his hit boxes a part is, so every machine jolts the same one.
+    public int HitIndex(Transform part)
+    {
+        if (_hits == null || !part) return -1;
+        for (var i = 0; i < _hits.Parts.Count; i++) if (_hits.Parts[i].t == part) return i;
+        return -1;
+    }
+
+    // A blow lands: the body gives way from it (more for a heavy one) and the part that was struck snaps back.
+    // local: this machine's own player struck it (the host's echo of the same blow is then skipped).
+    public void Kick(int part, Vector3 dir, float dmg, bool heavy, bool local = true)
+    {
+        if (M == null || Dead) return;
+        if (!local && Time.time - _localKick < 0.25f) return;
+        if (local) _localKick = Time.time;
+        dir = Core.Flat(dir);
+        if (dir.sqrMagnitude < 0.001f) dir = -A.transform.forward;
+        var axis = Vector3.Cross(Vector3.up, dir.normalized);
+        var peak = Mathf.Clamp(4 + dmg * 0.4f, 4, heavy ? 24 : 15);
+        // A fresh blow always shows; a smaller one does not cut a big one short.
+        if (Time.time - _kAt > 0.12f || peak >= _kPeak * Jolt(Time.time - _kAt))
+        {
+            _kAxis = axis;
+            _kPeak = peak;
+            _kAt = Time.time;
+            _kLimb = null;
+            if (_hits != null && part >= 0 && part < _hits.Parts.Count)
+            {
+                var bone = _hits.Parts[part].bone;
+                // Arms and legs swing on their own; the torso already carries the head.
+                if (bone && !System.Array.Exists(_spine, x => x == bone) && bone.name != "Hips") { _kLimb = bone; _kLimbPeak = peak * 1.6f; }
+            }
+        }
+        if (heavy) Flinch(true);
+        else if (dmg >= 12) Flinch(false);
+        if ((heavy || dmg >= 20) && Time.time >= _nextGrunt) { _nextGrunt = Time.time + 1.5f; Audio.Play(Audio.Pain, 0.8f, Chest); }
+    }
+
+    // 0 to 1 in 50 ms, then back over a quarter second.
+    static float Jolt(float t) => t < 0 ? 0 : t < 0.05f ? t / 0.05f : Mathf.Exp(-(t - 0.05f) / 0.12f);
+
+    static readonly float[] SpineW = { 0.35f, 0.3f, 0.2f, 0.25f };
+
+    void ApplyKick()
+    {
+        var e = Jolt(Time.time - _kAt);
+        if (e < 0.01f || _kPeak <= 0) return;
+        var ang = _kPeak * e;
+        // Spread down the spine so it bends, not snaps: lower back, chest, neck, head.
+        for (var i = 0; i < _spine.Length; i++)
+            if (_spine[i]) _spine[i].rotation = Quaternion.AngleAxis(ang * SpineW[i], _kAxis) * _spine[i].rotation;
+        if (_kLimb) _kLimb.rotation = Quaternion.AngleAxis(_kLimbPeak * e, _kAxis) * _kLimb.rotation;
+    }
+
     void Undress()
     {
+        _hits?.Destroy();
+        _hits = null;
         M?.Destroy();
         M = null;
         if (A) A.transform.localScale = Vector3.one;
@@ -191,7 +260,17 @@ public class Bigfoot
         var fw = _acting || Dead ? 0 : ft < 0.12f ? ft / 0.12f : Mathf.Clamp01(1 - (ft - 0.12f) / (_flinchHeavy ? 0.7f : 0.45f));
         if (_cover != null) _cover.Weight = _flinchHeavy ? 0 : fw * 0.85f;
         if (_cower != null) _cower.Weight = _flinchHeavy ? fw * 0.9f : 0;
-        M.Tick(Time.deltaTime);
+        // Out of every camera's sight he is posed 1 frame in 4, far off 1 in 2 (his hit boxes ride the bones, so never
+        // stopped). Each pose covers the time since the last one.
+        _poseDt += Time.deltaTime;
+        var cam = Camera.main;
+        var every = !M.Smr.isVisible ? 4 : cam && (cam.transform.position - Pos).sqrMagnitude > 60 * 60 ? 2 : 1;
+        if (++_poseFrame % every == 0 || _kAt > Time.time - 0.6f)
+        {
+            M.Tick(_poseDt);
+            _poseDt = 0;
+            ApplyKick();
+        }
         // Only he grabs while Slender is not around, so a grab on this machine with him holding is his.
         if (Holding && Dread.BeingGrabbed && Alive && (Slender.Local == null || !Slender.Local.Alive) && LocalPlayer.Transform && LocalPlayer.Vitals.GetHealth() > 0)
         {

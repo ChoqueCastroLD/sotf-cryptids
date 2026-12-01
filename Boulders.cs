@@ -31,10 +31,21 @@ public static class Boulders
         _scanned = true;
         try
         {
-            foreach (var r in Object.FindObjectsOfType<MeshRenderer>())
+            // The loaded materials, not every renderer in the world (that froze the game for a second or two): the ones
+            // known to look right by name, else the first that sounds right.
+            var all = Resources.FindObjectsOfTypeAll<Material>();
+            foreach (var m in all)
+            {
+                if (!m) continue;
+                var n = m.name;
+                if (!_rock && n.StartsWith("SmallRiverRockA")) _rock = m;
+                else if (!_earth && n == "MudDirtAnimatedMaterial") _earth = m;
+                else if (!_wood && n.StartsWith("TreeBirchBark")) _wood = m;
+                if (_rock && _earth && _wood) break;
+            }
+            if (!(_rock && _earth && _wood)) foreach (var m in all)
             {
                 if (_rock && _earth && _wood) break;
-                var m = r.sharedMaterial;
                 if (!m) continue;
                 var n = m.name.ToLowerInvariant();
                 if (!_rock && (n.Contains("rock") || n.Contains("boulder") || n.Contains("cliff")) && !n.Contains("moss")) _rock = m;
@@ -143,6 +154,19 @@ public static class Boulders
         return go;
     }
 
+    // The tree a thrown tree is copied from: the nearest one, found once and kept while it stands.
+    static Transform _treeSrc;
+
+    static Transform TreeSource(Vector3 at)
+    {
+        if (_treeSrc && _treeSrc.gameObject.activeInHierarchy && Core.Flat(_treeSrc.position - at).magnitude < 150) return _treeSrc;
+        _treeSrc = Trees.Around(at, 25).FirstOrDefault() ?? Trees.Around(at, 60).FirstOrDefault();
+        return _treeSrc;
+    }
+
+    // Shared by every flying thing's tree check.
+    internal static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Collider> Near = new(48);
+
     static GameObject Make(Chunk k, Vector3 at)
     {
         GameObject go = null;
@@ -160,7 +184,7 @@ public static class Boulders
                 break;
             case Chunk.Log:
             case Chunk.Tree:
-                if (Trees.Around(at, 60).FirstOrDefault() is { } t)
+                if (TreeSource(at) is { } t)
                 {
                     go = Trees.CopyOf(t, "CryptidsThrownTree");
                     foreach (var c in go.GetComponentsInChildren<Collider>(true)) c.enabled = false;
@@ -211,7 +235,7 @@ public static class Boulders
             var e = u * u * (3 - 2 * u);
             go.transform.position = Vector3.Lerp(start, hand(), e) + Random.insideUnitSphere * (0.06f * (1 - u));
             go.transform.rotation = Quaternion.Slerp(rot0, tilt * rot0, e);
-            if ((dust += Time.deltaTime) > 0.25f && u < 0.6f) { dust = 0; Burst(ground, Chunk.Earth, 0.15f); }
+            if ((dust += Time.deltaTime) > 0.5f && u < 0.6f) { dust = 0; Burst(ground, Chunk.Earth, 0.15f); }
             yield return null;
         }
         // Held until the throw takes it.
@@ -221,6 +245,13 @@ public static class Boulders
             yield return null;
         }
         if (go && _pulled == go) { Burst(go.transform.position, _pulledKind, 0.6f); Drop(); }
+    }
+
+    // He reels with a piece in his hand: it breaks apart there.
+    public static void Crumble()
+    {
+        if (_pulled) Burst(_pulled.transform.position, _pulledKind, 0.5f);
+        Drop();
     }
 
     // A pulled piece that will not be thrown.
@@ -254,7 +285,8 @@ public static class Boulders
         var p = from;
         var big = k is Chunk.Tree ? 2.4f : k is Chunk.Log ? 1.6f : 1.3f;
         var hitMe = false;
-        var smashed = new HashSet<IntPtr>();
+        var smashed = false;
+        var frame = 0;
         for (var t = 0f; t < 6 && go; t += Time.deltaTime)
         {
             var dt = Time.deltaTime;
@@ -263,8 +295,13 @@ public static class Boulders
             go.transform.position = p;
             go.transform.rotation = Quaternion.Euler(spin * t) * rot0;
             // Trees in its path burst and fall; nothing slows it.
-            foreach (var c in Physics.OverlapSphere(p, big, ~0, QueryTriggerInteraction.Ignore))
-                if (Trees.TreeOf(c) is { } tr && smashed.Add(tr.Pointer)) Trees.Smash(tr, Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg);
+            // (One tree per throw, looked for every third frame.)
+            if (!smashed && ++frame % 3 == 0)
+            {
+                var n = Physics.OverlapSphereNonAlloc(p, big, Near, ~0, QueryTriggerInteraction.Ignore);
+                for (var i = 0; i < n && !smashed; i++)
+                    if (Trees.TreeOf(Near[i]) is { } tr) { smashed = true; if (Trees.Thrown.Take()) Trees.Smash(tr, Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg); }
+            }
             if (!hitMe && LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position + Vector3.up, p) < big + 0.6f)
             {
                 hitMe = true;
@@ -294,7 +331,7 @@ public static class Boulders
         Prepare();
         Audio.Play(Audio.Thump, 1f, at);
         if (LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position, at) < 22) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.6f);
-        var n = (int)(14 * amount);
+        var n = Mathf.Max(1, (int)(8 * amount));
         var mat = k is Chunk.Deer or Chunk.Cannibal ? Mat(Chunk.Earth) : Mat(k);
         for (var i = 0; i < n; i++)
         {
@@ -308,13 +345,14 @@ public static class Boulders
             go.GetComponent<MeshRenderer>().sharedMaterial = k is Chunk.Log or Chunk.Tree ? Mat(Chunk.Log) : mat;
             go.transform.position = at + Random.insideUnitSphere * 0.6f + Vector3.up * 0.3f;
             go.transform.rotation = Random.rotation;
+            go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             var rb = go.AddComponent<Rigidbody>();
             go.AddComponent<SphereCollider>().radius = 0.4f;
             rb.velocity = (Random.onUnitSphere + Vector3.up * 1.2f) * Random.Range(3f, 8f);
             rb.angularVelocity = Random.onUnitSphere * 10;
             _live.Add(go);
             var g = _gen;
-            Core.Coro(Fade(go, Random.Range(3f, 5f)), () => Core.InGame && g == _gen).RunCoro();
+            Core.Coro(Fade(go, Random.Range(2f, 3.5f)), () => Core.InGame && g == _gen).RunCoro();
         }
     }
 

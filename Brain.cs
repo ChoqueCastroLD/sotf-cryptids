@@ -217,6 +217,14 @@ public static class Brain
     // so the body never loses any (several shots in one frame used to kill it and leave a corpse on the ground).
     public static bool Absorb(VailActor a, float dmg)
     {
+        // A split copy: the blow comes off its own little health, never the body's (a shotgun blast used to kill the
+        // body outright and leave it on the ground as a ragdoll). The split loop takes it down at zero.
+        foreach (var c in _copies)
+            if (c.A && c.A.Pointer == a.Pointer)
+            {
+                if (dmg > 0 && c.Hp > 0) { c.Hp -= dmg; Net.Fx(Fx.Hurt, 0, 0.1f); }
+                return true;
+            }
         if (S == null || !S.A || S.A.Pointer != a.Pointer) return false;
         Hit(dmg);
         return true;
@@ -1329,6 +1337,12 @@ public static class Brain
 
     static readonly List<Copy> _copies = new();
 
+    public static bool IsCopy(VailActor a)
+    {
+        foreach (var c in _copies) if (c.A && c.A.Pointer == a.Pointer) return true;
+        return false;
+    }
+
     static IEnumerator Split()
     {
         var center = S.Pos;
@@ -1827,13 +1841,14 @@ public static class Brain
         Looted.Clear();
         S.Show(true);
         Anim.Set(S.An, "Limping", false);
+        // The bolt leaves a husk that keels over and crumbles (every machine, Slender.Crumble). The body itself never
+        // dies by the game's hand, so there is no ragdoll: it stays held and hidden until it is taken away below.
         Net.Fx(Fx.Death, 0, 0);
-        Core.Held.Remove(S.Ptr);
-        S.A.ForceDeath();
+        S.Show(false);
         Net.SnapshotNow();
-        // The bolt burns the body away: nothing to carry or search. Everyone who fought him gets the spoils.
-        var g = _gen;
-        Core.Coro(Burn(), () => g == _gen && Core.InGame).RunCoro();
+        // Everyone who fought him gets the spoils.
+        // (Not tied to the fight's generation: the body must always be taken away.)
+        Core.Coro(Burn(), () => Core.InGame).RunCoro();
     }
 
     static IEnumerator Burn()
@@ -1843,13 +1858,15 @@ public static class Brain
         if (S != null && S.A)
         {
             Net.Fx(Fx.Trophy, 0, 0);
-            S.Show(false);
-            foreach (var c in S.A.GetComponentsInChildren<Collider>(true)) if (c) c.enabled = false;
             Net.SnapshotNow();
         }
         foreach (var p in Core.Players) if (p.t && Vector3.Distance(p.t.position, at) < 150) Loot(p.id);
         yield return new WaitForSeconds(3f);
-        if (S != null && S.A) VailActorManager.RemoveActor(S.A);
+        if (S != null && S.A)
+        {
+            Core.Held.Remove(S.Ptr);
+            if (!S.A.IsDead()) VailActorManager.RemoveActor(S.A);
+        }
         Slender.Drop();
         Net.SnapshotNow();
     }

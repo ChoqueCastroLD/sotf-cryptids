@@ -11,6 +11,7 @@ public sealed class Cloak
 {
     readonly HashSet<IntPtr> _seen = new();
     readonly List<Renderer> _off = new();
+    readonly List<Collider> _muted = new();
     GameObject _go;
     VailActor _actor;
     (int uid, ulong net) _key;
@@ -41,10 +42,20 @@ public sealed class Cloak
         }
     }
 
+    // A collider of the body switched off while the cryptid wears it (the cannibal's own hit boxes, when he has his own).
+    public void Mute(Collider c)
+    {
+        if (!c || !c.enabled) return;
+        c.enabled = false;
+        _muted.Add(c);
+    }
+
     void Restore()
     {
         foreach (var r in _off) if (r) r.forceRenderingOff = false;
         _off.Clear();
+        foreach (var c in _muted) if (c) c.enabled = true;
+        _muted.Clear();
         _seen.Clear();
         _go = null;
         _actor = null;

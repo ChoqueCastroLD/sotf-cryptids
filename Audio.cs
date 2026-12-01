@@ -102,7 +102,7 @@ public static class Audio
         public float Lo = 0.78f, Hi = 0.95f, Gain = 1;
     }
 
-    public static Bank Sting, Scream, Thump, Thunder, Horror, Tilt;
+    public static Bank Sting, Scream, Thump, Thunder, Horror, Tilt, Pain;
     static bool _ready;
 
     public static void Init()
@@ -136,6 +136,8 @@ public static class Audio
         Thunder = new Bank { Takes = new[] { Make(ThunderWave(), false), Make(ThunderWave(), false) }, Events = new[] { "event:/ambient/rain/thunder" }, Lo = 0.85f, Hi = 1f, Gain = 1.5f };
         // The big moments: the game's own horror stings.
         Horror = new Bank { Takes = Sting.Takes, Events = new[] { "event:/music/horror_sting", "event:/music/ambush" }, Lo = 0.85f, Hi = 0.95f };
+        // The Bigfoot hurt: a short deep grunt.
+        Pain = new Bank { Takes = Scream.Takes, Events = new[] { "event:/mutants/creepies/armsy/armsy_vox_grunt_aggressive" }, Lo = 0.42f, Hi = 0.55f, Gain = 1.1f };
         // His head cocking before the stare.
         Tilt = new Bank { Takes = Thump.Takes, Events = new[] { "event:/endgame/sfx_endgame/timmy_artifact/timmy_neck_tilt" }, Lo = 0.6f, Hi = 0.75f, Gain = 1.5f };
     }

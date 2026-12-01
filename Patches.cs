@@ -60,7 +60,27 @@ static class Bodies
 {
     // Only while held: the Slender Man's real death lets go of the body first, then kills it (ForceDeath).
     public static bool Ours(VailActor a) =>
-        a && Core.Held.Contains(a.Pointer) && (Slender.Local is { A: var s } && s && s.Pointer == a.Pointer || Bigfoot.Local is { A: var b } && b && b.Pointer == a.Pointer);
+        a && Core.Held.Contains(a.Pointer) && (Slender.Local is { A: var s } && s && s.Pointer == a.Pointer || Bigfoot.Local is { A: var b } && b && b.Pointer == a.Pointer || Brain.IsCopy(a));
+}
+
+// A boss never goes limp: no ragdoll for the bodies under the Slender Man, his copies or the Bigfoot (a shotgun blast
+// or a knockdown used to throw the body around, and a ragdolled actor counts as dead for good).
+[HarmonyPatch(typeof(VailActor), nameof(VailActor.SetRagdoll), typeof(bool))]
+static class BodiesNoRagdoll
+{
+    static bool Prefix(VailActor __instance, bool setValue) => !setValue || !Bodies.Ours(__instance);
+}
+
+[HarmonyPatch(typeof(VailActor), nameof(VailActor.SetRagdoll), typeof(bool), typeof(Sons.Ragdoll.RagdollManager.RagdollState))]
+static class BodiesNoRagdollState
+{
+    static bool Prefix(VailActor __instance, bool setValue) => !setValue || !Bodies.Ours(__instance);
+}
+
+[HarmonyPatch(typeof(VailActor), nameof(VailActor.CheckRagdollImpact))]
+static class BodiesNoRagdollImpact
+{
+    static bool Prefix(VailActor __instance) => !Bodies.Ours(__instance);
 }
 
 [HarmonyPatch(typeof(VailActor), nameof(VailActor.SetDead))]

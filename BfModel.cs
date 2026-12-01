@@ -382,7 +382,10 @@ public class BfModel
         Smr.bones = Bones;
         Smr.rootBone = Bone("Hips") ?? Bones[0];
         Smr.sharedMaterials = Materials(skin, fur, eye);
-        Smr.updateWhenOffscreen = true;
+        // Skinned only when some camera sees him: fixed bounds around the hips, roomy enough for a leap or a sprawl.
+        Smr.updateWhenOffscreen = false;
+        Smr.localBounds = new Bounds(Vector3.zero, Vector3.one * 4.2f);
+        Smr.skinnedMotionVectors = false;
         // The model stands 2.45 m in its rest pose.
         Root.transform.localScale = Vector3.one * (height / 2.45f);
         try { Glow(); } catch (Exception e) { Core.Err(e); }
@@ -460,8 +463,7 @@ public class BfModel
         q = Quaternion.Slerp(c.Q[f0 * nb + b], c.Q[f1 * nb + b], k);
     }
 
-    // Root bones are kept in place: the body is moved by the game, never by the clip.
-    static bool InPlace(string bone) => bone == "Root";
+    int _root = -2;
 
     // A still pose laid over one bone and everything below it (a holding arm, a flinch), at a weight.
     public class Layer
@@ -493,6 +495,9 @@ public class BfModel
         _blend = Mathf.Min(1, _blend + dt / _blendSecs);
         var a = Wrap(_cur, _t, _loop);
         var b = _prev != null ? Wrap(_prev, _prevT, _prevLoop) : 0;
+        var layers = false;
+        foreach (var l in Layers) layers |= l.Weight > 0;
+        if (_root < -1) _root = _idx.TryGetValue("Root", out var r) ? r : -1;
         for (var i = 0; i < Bones.Length; i++)
         {
             Sample(_cur, a, i, out var p, out var q);
@@ -502,16 +507,16 @@ public class BfModel
                 p = Vector3.Lerp(pp, p, _blend);
                 q = Quaternion.Slerp(pq, q, _blend);
             }
-            foreach (var l in Layers)
+            if (layers) foreach (var l in Layers)
             {
                 if (l.Weight <= 0 || !l.Mask[i]) continue;
                 Sample(l.Pose, 0, i, out var lp, out var lq);
                 p = Vector3.Lerp(p, lp, l.Weight);
                 q = Quaternion.Slerp(q, lq, l.Weight);
             }
-            if (InPlace(_data.Names[i])) p = _data.RestP[i];
-            Bones[i].localPosition = p;
-            Bones[i].localRotation = q;
+            // Root bones are kept in place: the body is moved by the game, never by the clip.
+            if (i == _root) p = _data.RestP[i];
+            Bones[i].SetLocalPositionAndRotation(p, q);
         }
     }
 

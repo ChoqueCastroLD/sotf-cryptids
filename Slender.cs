@@ -1,4 +1,5 @@
 using System;
+using RedLoader;
 using System.Text;
 using Sons.Ai.Vail;
 using TheForest.Utils;
@@ -494,6 +495,71 @@ public class Slender
         go.AddComponent<MeshFilter>().sharedMesh = m;
         go.AddComponent<MeshRenderer>().sharedMaterials = _smr.sharedMaterials;
         return go;
+    }
+
+    // His death, on every machine: the bolt leaves a charred husk in his last pose. It keels over stiff like a felled
+    // tree, then crumbles into the ground. The body under him never goes limp (a boss leaves no ragdoll behind):
+    // it is hidden at once and the host takes it away.
+    public void Crumble()
+    {
+        if (!A || !_smr) return;
+        var feet = A.transform.position;
+        var fwd = Core.Flat(A.transform.forward).normalized;
+        var husk = Phantom(feet, A.transform.rotation);
+        Show(false);
+        if (husk) Core.Coro(Husk(husk, feet, fwd), () => husk).RunCoro();
+    }
+
+    static System.Collections.IEnumerator Husk(GameObject g, Vector3 feet, Vector3 fwd)
+    {
+        var mesh = g.GetComponent<MeshFilter>().sharedMesh;
+        var mats = g.GetComponent<MeshRenderer>().materials;
+        var orig = mats.Select(m => m && m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : Color.white).ToArray();
+        var axis = Vector3.Cross(Vector3.up, fwd == Vector3.zero ? Vector3.forward : fwd);
+        // Rigid in the bolt for a moment, blackening.
+        for (var t = 0f; t < 0.6f && g; t += Time.deltaTime)
+        {
+            Char(mats, orig, t / 0.6f * 0.85f);
+            g.transform.position += Random.insideUnitSphere * 0.004f;
+            yield return null;
+        }
+        // Over backwards, stiff, faster and faster.
+        var fell = 0f;
+        for (var t = 0f; t < 1 && g; t += Time.deltaTime / 0.9f)
+        {
+            var to = -84f * t * t;
+            g.transform.RotateAround(feet, axis, to - fell);
+            fell = to;
+            Char(mats, orig, 0.85f + 0.15f * t);
+            yield return null;
+        }
+        if (!g) yield break;
+        var down = feet - fwd * 1.6f;
+        down.y = Core.TerrainY(down);
+        Boulders.Burst(down, Chunk.Earth, 0.35f);
+        yield return new WaitForSeconds(1.2f);
+        // Into the ground.
+        var from = g.transform.position;
+        for (var t = 0f; t < 1 && g; t += Time.deltaTime / 2.5f)
+        {
+            g.transform.position = from + Vector3.down * (1.2f * t * t);
+            yield return null;
+        }
+        if (g) Object.Destroy(g);
+        if (mesh) Object.Destroy(mesh);
+        foreach (var m in mats) if (m) Object.Destroy(m);
+    }
+
+    static void Char(Material[] mats, Color[] orig, float k)
+    {
+        for (var i = 0; i < mats.Length; i++)
+        {
+            var m = mats[i];
+            if (!m) continue;
+            var c = Color.Lerp(orig[i], new Color(0.06f, 0.05f, 0.05f, orig[i].a), k);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+        }
     }
 
     public string Describe() => $"slender alive={Alive} visible={Visible} tree={IsTree} frenzy={Frenzy} wounds={Wounds} pos={(A ? Pos : Vector3.zero)} hp={(A ? A.GetHealth() : 0):0} lift={Lift}/{LiftL} carry={Holding} fall={Fall} beast={Beast} grow={_grow:0.00} bleed={_bleed:0.00}";

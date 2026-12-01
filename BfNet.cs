@@ -41,10 +41,15 @@ public class BfNet : Packets.NetEvent
         _lastId = _lastHeld = _lastHeldActor = 0;
     }
 
+    static float _nextLook;
+
     public static void Tick()
     {
         if (!Net.Online) return;
         if (Net.Client) { ClientTick(); return; }
+        // Ten looks a second are plenty to notice a change.
+        if (Time.time < _nextLook) return;
+        _nextLook = Time.time + 0.1f;
         var b = Bigfoot.Local;
         var id = b != null && b.A ? Net.IdOf(b.A) : 0;
         var held = b?.HeldPlayer ?? 0;
@@ -205,12 +210,18 @@ public class BfNet : Packets.NetEvent
                 break;
             }
             case BfFx.Flinch:
-                b?.Flinch(arg > 0);
+            {
+                // player: the hit box + 1 (0: none); arg: heavy * 1000000 + damage * 1000 + heading of the blow.
+                var k = (int)arg;
+                b?.Kick((int)player - 1, FromYaw(k % 1000), k / 1000 % 1000, k >= 1000000, false);
                 break;
+            }
             case BfFx.Wound:
                 BfModel.Bleed((int)arg);
                 break;
             case BfFx.Stagger:
+                Boulders.Crumble();
+                Audio.Play(Audio.Pain, 0.5f + 0.7f * near, at);
                 Audio.Play(Audio.Thump, 0.4f + 0.6f * near, at);
                 break;
             case BfFx.Death:
@@ -252,6 +263,8 @@ public class BfNet : Packets.NetEvent
         p.Packet.WriteByte((byte)req);
         Event.Send(p);
     }
+
+    public static Vector3 FromYaw(float yaw) => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
 
     static void Handle(Req req, ulong player)
     {
