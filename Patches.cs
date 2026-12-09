@@ -22,16 +22,21 @@ static class OnlyPlayersHurt
 {
     static bool Prefix(VailActor __instance, MonoBehaviourStimuli sourceStimuli, bool fromPlayer, bool fromPlayerTrap, ref float damage)
     {
-        if (!Core.Held.Contains(__instance.Pointer)) return true;
-        // The Bigfoot only answers to the players: his own falling trees and thrown rocks don't hurt him.
-        if (!fromPlayer && !fromPlayerTrap && Bigfoot.Local != null && Bigfoot.Local.Ptr == __instance.Pointer) return false;
-        if (!fromPlayer && !fromPlayerTrap)
+        // On an error the hit lands as the game would have it.
+        try
         {
-            var by = sourceStimuli ? sourceStimuli.ParentActor : null;
-            if (by && !Core.Held.Contains(by.Pointer)) return false;
+            if (!Core.Held.Contains(__instance.Pointer)) return true;
+            // The Bigfoot only answers to the players: his own falling trees and thrown rocks don't hurt him.
+            if (!fromPlayer && !fromPlayerTrap && Bigfoot.Local != null && Bigfoot.Local.Ptr == __instance.Pointer) return false;
+            if (!fromPlayer && !fromPlayerTrap)
+            {
+                var by = sourceStimuli ? sourceStimuli.ParentActor : null;
+                if (by && !Core.Held.Contains(by.Pointer)) return false;
+            }
+            if (Brain.Absorb(__instance, damage) || BfBrain.Absorb(__instance, damage)) damage = 0;
+            return true;
         }
-        if (Brain.Absorb(__instance, damage) || BfBrain.Absorb(__instance, damage)) damage = 0;
-        return true;
+        catch (System.Exception e) { Core.Err(e); return true; }
     }
 }
 
@@ -44,12 +49,16 @@ static class TreeKnock
 
     static void Postfix(UnityEngine.Collider other)
     {
-        if (!other || UnityEngine.Time.time < _next) return;
-        var s = Slender.Local;
-        var tree = s?.TreeObject;
-        if (!tree || !other.transform.IsChildOf(tree.transform)) return;
-        _next = UnityEngine.Time.time + 0.4f;
-        Net.Ask(Net.Req.Knock);
+        try
+        {
+            if (!other || UnityEngine.Time.time < _next) return;
+            var s = Slender.Local;
+            var tree = s?.TreeObject;
+            if (!tree || !other.transform.IsChildOf(tree.transform)) return;
+            _next = UnityEngine.Time.time + 0.4f;
+            Net.Ask(Net.Req.Knock);
+        }
+        catch (System.Exception e) { Core.Err(e); }
     }
 }
 

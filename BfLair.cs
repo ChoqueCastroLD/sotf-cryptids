@@ -99,10 +99,14 @@ static class LairChop
 
     static void Postfix(Collider other)
     {
-        if (!other || Time.time < _next) return;
-        var tree = BfLair.Tree;
-        if (!tree || !other.transform.IsChildOf(tree.transform) || BfNet.Stage != BfStage.Dormant) return;
-        _next = Time.time + 0.45f;
-        BfNet.Ask(BfNet.Req.Chop);
+        try
+        {
+            if (!other || Time.time < _next) return;
+            var tree = BfLair.Tree;
+            if (!tree || !other.transform.IsChildOf(tree.transform) || BfNet.Stage != BfStage.Dormant) return;
+            _next = Time.time + 0.45f;
+            BfNet.Ask(BfNet.Req.Chop);
+        }
+        catch (System.Exception e) { Core.Err(e); }
     }
 }

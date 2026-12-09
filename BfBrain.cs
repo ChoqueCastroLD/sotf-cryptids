@@ -227,7 +227,11 @@ public static class BfBrain
             Hit(full - hp);
         }
         // Everyone gone (fled, dead, left): he goes back into the forest.
-        var near = Core.Players.Any(p => p.t && Vector3.Distance(p.t.position, b.Pos) < 250);
+        // Plain loop: this runs every frame of the fight.
+        var near = false;
+        var players = Core.Players;
+        for (var i = 0; i < players.Count; i++)
+            if (players[i].t && Vector3.Distance(players[i].t.position, b.Pos) < 250) { near = true; break; }
         if (near) _awaySince = -1;
         else if (_awaySince < 0) _awaySince = Time.time;
         else if (Time.time - _awaySince > 10) { Core.Log("bigfoot: nobody left, back to the forest"); End(); }
