@@ -1949,10 +1949,10 @@ public static class Brain
     static IEnumerator SpawnNow()
     {
         if (D.Stage == Stage.Dormant) D.Stage = Stage.Stalking;
-        var (_, t) = Core.Nearest(LocalPlayer.Transform.position, out _);
+        var (_, t) = Core.Nearest(Core.Here, out _);
         yield return Ensure(t);
-        if (S == null || !S.Alive) yield break;
-        var f = Core.Flat(LocalPlayer.MainCamTr ? LocalPlayer.MainCamTr.forward : t.forward).normalized;
+        if (S == null || !S.Alive || !t) yield break;
+        var f = Core.Facing(t);
         if (!Core.Ground(t.position + f * 8f, out var p)) p = t.position + f * 8f;
         _gen++;
         S.SetTree(false);
@@ -1964,7 +1964,7 @@ public static class Brain
     static IEnumerator HuntNow()
     {
         if (D.Stage == Stage.Dormant) D.Stage = Stage.Stalking;
-        var (_, t) = Core.Nearest(LocalPlayer.Transform.position, out _);
+        var (_, t) = Core.Nearest(Core.Here, out _);
         yield return Ensure(t);
         if (S == null || !S.Alive) yield break;
         if (Core.Spot(t, 10, 16, 0, out var p)) S.Place(p, Face(p, t.position), true);

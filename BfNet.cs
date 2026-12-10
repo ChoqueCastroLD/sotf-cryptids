@@ -115,11 +115,12 @@ public class BfNet : Packets.NetEvent
         Event.Send(p);
     }
 
-    static float Near(Vector3 at) => LocalPlayer.Transform ? 1 - Mathf.Clamp01(Vector3.Distance(LocalPlayer.Transform.position, at) / 120f) : 0;
+    static float Near(Vector3 at) => Core.Self is { } me && me ? 1 - Mathf.Clamp01(Vector3.Distance(me.position, at) / 120f) : 0;
 
     static void Run(BfFx kind, ulong player, float arg)
     {
-        var mine = player == 0 || player == Net.Me;
+        // (A server has no player of its own: nothing is ever its own to feel.)
+        var mine = !Core.Ds && (player == 0 || player == Net.Me);
         var b = Bigfoot.Local;
         var at = b != null && b.A ? b.Pos : BfLair.Pos;
         var near = Near(at);
@@ -237,7 +238,7 @@ public class BfNet : Packets.NetEvent
     // His roar drowns everything within 100 m: the forest goes silent around it, the ground shakes close by.
     static void Roar(Vector3 at)
     {
-        if (!LocalPlayer.Transform) return;
+        if (!Core.Self) return;
         var d = Vector3.Distance(LocalPlayer.Transform.position, at);
         if (d > 100) return;
         var k = 1 - d / 100;

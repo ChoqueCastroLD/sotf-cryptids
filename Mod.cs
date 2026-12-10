@@ -11,15 +11,34 @@ public class CryptidsMod : SonsMod, ICustomSaveable<Data>, IOnBeforeLoadSaveRece
     public bool IncludeInPlayerSave => false;
     public Data Save() => Core.D;
     public void Load(Data data) => Core.Load(data);
-    public void OnBeforeLoadSave() { NoteItem.Register(); SlenderHead.Register(); }
-
-    protected override void OnSdkInitialized()
+    public void OnBeforeLoadSave()
     {
+        Setup();
+        NoteItem.Register();
+        SlenderHead.Register();
+    }
+
+    bool _setup;
+
+    protected override void OnSdkInitialized() => Setup();
+
+    // (A dedicated server never calls OnSdkInitialized: it sets up here, and runs the cryptids once its ground is in.)
+    protected override void OnGameStart()
+    {
+        Setup();
+        Core.Started = true;
+    }
+
+    void Setup()
+    {
+        if (_setup) return;
+        _setup = true;
         SonsSaveTools.Register(this);
         NoteItem.Register();
         SlenderHead.Register();
         Core.Boot();
-        Audio.Prepare();
+        // (A server plays no sound: nothing to synthesise.)
+        if (!Core.Ds) Audio.Prepare();
     }
 
     // One command per action, no arguments: cryptids_slender_spawn, cryptids_slender_reset, ...
@@ -27,6 +46,7 @@ public class CryptidsMod : SonsMod, ICustomSaveable<Data>, IOnBeforeLoadSaveRece
     {
         if (a == "note_location")
         {
+            if (!Core.Self) return;
             LocalPlayer.Transform.position = Note.Tree + Vector3.up * 0.5f + new Vector3(0.8f, 0, 3.5f);
             return;
         }
@@ -64,6 +84,7 @@ public class CryptidsMod : SonsMod, ICustomSaveable<Data>, IOnBeforeLoadSaveRece
     {
         if (a == "lair_location")
         {
+            if (!Core.Self) return;
             var at = BfLair.Pos;
             var p = at + new Vector3(0, 0, 9);
             p.y = Core.TerrainY(p) + 0.5f;

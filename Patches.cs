@@ -51,7 +51,8 @@ static class TreeKnock
     {
         try
         {
-            if (!other || UnityEngine.Time.time < _next) return;
+            // (A server holds no blade: the players' own machines report their knocks.)
+            if (Core.Ds || !other || UnityEngine.Time.time < _next) return;
             var s = Slender.Local;
             var tree = s?.TreeObject;
             if (!tree || !other.transform.IsChildOf(tree.transform)) return;

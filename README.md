@@ -100,6 +100,7 @@ He falls. The tree lies where it fell, and three days later it stands again with
 - Every player sees and hears him, can take the note, is hunted and grabbed, sees his wounds, the falling trees and the tree shield, is knocked down and thrown on their own screen, and sees the lightning when he dies and gets the spoils.
 
 - The Bigfoot works the same way. The host counts the blows on his tree and runs him. Everyone sees his moves, his throws and his landings. Each player is hit, knocked, grabbed and thrown on their own screen.
+- Dedicated servers are supported: install the mod on the server and on every player. The server runs both cryptids and keeps their state in the save; with no player of its own, it shows and plays nothing itself.
 
 ## Install
 Requires [RedLoader](https://github.com/ToniMacaroni/RedLoader) and SonsSdk. Put `CryptidsOfTheForest.dll` and the `CryptidsOfTheForest` folder in `Sons Of The Forest/Mods`.

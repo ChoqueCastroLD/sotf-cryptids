@@ -1,6 +1,7 @@
 using System.Collections;
 using HarmonyLib;
 using RedLoader;
+using RedLoader.Utils;
 using Sons.Ai.Vail;
 using SonsSdk;
 using SonsSdk.Networking;
@@ -40,6 +41,12 @@ public static class Core
     public static Data D = new();
     public static bool InGame;
     public static bool Host => !Net.Client;
+    // A dedicated server: no player, no camera, no screen, no sound. It runs the cryptids for the players.
+    public static bool Ds => LoaderEnvironment.IsDedicatedServer;
+    // Set when a world has started (the server has no player to wait for).
+    public static bool Started;
+    // The local player's body: none on a server (its hidden player is no one).
+    public static Transform Self => Ds ? null : LocalPlayer.Transform;
     public static readonly HashSet<IntPtr> Held = new();
     public static readonly List<(ulong id, Transform t)> Players = new();
     static HarmonyLib.Harmony _h;
@@ -58,7 +65,7 @@ public static class Core
         _upd = () => Safe(Tick);
         _late = () => Safe(Late);
         // Title or a loading screen (dying and loading another save goes straight there): drop everything.
-        _scene = s => { if (s != ESonsScene.Game) { Leave(); D = new Data(); } };
+        _scene = s => { if (s != ESonsScene.Game) { Started = false; Leave(); D = new Data(); } };
         GlobalEvents.OnUpdate.Subscribe(_upd);
         GlobalEvents.OnLateUpdate.Subscribe(_late);
         SdkEvents.OnSonsSceneInitialized.Subscribe(_scene);
@@ -101,10 +108,25 @@ public static class Core
     static void Enter()
     {
         InGame = true;
-        Audio.Init();
-        Dread.Create();
-        Note.Create();
+        RefreshPlayers();
+        // (A server has no one to frighten and nothing to show: the note, the dread and the sounds are each player's own.)
+        if (!Ds)
+        {
+            Audio.Init();
+            Dread.Create();
+            Note.Create();
+        }
         if (Host) Brain.Begin();
+    }
+
+    // A server has no player to wait for, but the world it starts with has no ground for a while yet: what it puts back
+    // would fall through. (Asked twice a second, only until it is there.)
+    static float _groundAt;
+    static bool GroundReady()
+    {
+        if (Time.time < _groundAt) return false;
+        _groundAt = Time.time + 0.5f;
+        return Terrain.activeTerrain && Physics.Raycast(new Vector3(0, 1000, 0), Vector3.down, 2000, ~0, QueryTriggerInteraction.Ignore);
     }
 
     static void Leave()
@@ -136,7 +158,18 @@ public static class Core
     {
         if (!InGame)
         {
-            if (LocalPlayer.IsInWorld && LocalPlayer.Transform) Enter();
+            if (Ds ? Started && GroundReady() : LocalPlayer.IsInWorld && LocalPlayer.Transform) Enter();
+            return;
+        }
+        if (Ds)
+        {
+            if (Time.time >= _nextPlayers) RefreshPlayers();
+            Net.Tick();
+            BfNet.Tick();
+            Cloak.Sweep();
+            Brain.Tick();
+            BfBrain.Tick();
+            Hangings.Tick();
             return;
         }
         if (!LocalPlayer.Transform || !LocalPlayer.IsInWorld) { Dread.Silence(); return; }
@@ -166,10 +199,11 @@ public static class Core
     {
         _nextPlayers = Time.time + 0.25f;
         Players.Clear();
-        Players.Add((Net.Me, LocalPlayer.Transform));
+        var me = Self;
+        if (me) Players.Add((Net.Me, me));
         if (!Net.Online || !PlayerTracker.Instance) return;
         foreach (var p in PlayerTracker.Instance.AllPlayers)
-            if (p && p.transform.Pointer != LocalPlayer.Transform.Pointer && Net.IdOf(p.transform) is var pid && pid != 0) Players.Add((pid, p.transform));
+            if (p && (!me || p.transform.Pointer != me.Pointer) && Net.IdOf(p.transform) is var pid && pid != 0) Players.Add((pid, p.transform));
     }
 
     public static Transform PlayerById(ulong id)
@@ -265,9 +299,14 @@ public static class Core
         return hit.collider.GetComponentInParent<VailActor>() is { } a && Slender.Local != null && a.Pointer == Slender.Local.Ptr;
     }
 
-    public static Vector3 Eye(Transform p) => p.Pointer == LocalPlayer.Transform.Pointer ? LocalPlayer.MainCamTr.position : p.position + Vector3.up * 1.65f;
+    static bool Mine(Transform p) => Self is { } me && me && p.Pointer == me.Pointer && LocalPlayer.MainCamTr;
 
-    public static Vector3 Facing(Transform p) => Flat(p.Pointer == LocalPlayer.Transform.Pointer ? LocalPlayer.MainCamTr.forward : p.forward).normalized;
+    public static Vector3 Eye(Transform p) => Mine(p) ? LocalPlayer.MainCamTr.position : p.position + Vector3.up * 1.65f;
+
+    public static Vector3 Facing(Transform p) => Flat(Mine(p) ? LocalPlayer.MainCamTr.forward : p.forward).normalized;
+
+    // Where the one at the console stands (on a server: the first player), for the debug commands.
+    public static Vector3 Here => Self is { } me && me ? me.position : Players.Count > 0 && Players[0].t ? Players[0].t.position : Vector3.zero;
 
     // A spot dmin..dmax away from the player, out of their view, standing room, with a clear line to their eyes.
     public static bool Spot(Transform p, float dmin, float dmax, float minAngle, out Vector3 at, bool needSight = true)

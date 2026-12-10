@@ -115,7 +115,7 @@ public static class Boulders
     static GameObject Corpse(Chunk k)
     {
         var want = k == Chunk.Deer ? VailActorClassId.Animal : VailActorClassId.Cannibal;
-        var me = LocalPlayer.Transform.position;
+        var me = Core.Self ? LocalPlayer.Transform.position : Bigfoot.Local != null && Bigfoot.Local.A ? Bigfoot.Local.Pos : Vector3.zero;
         var near = new List<VailActor>();
         foreach (var a in VailActorManager.GetActiveActors())
         {
@@ -302,7 +302,7 @@ public static class Boulders
                 for (var i = 0; i < n && !smashed; i++)
                     if (Trees.TreeOf(Near[i]) is { } tr) { smashed = true; if (Trees.Thrown.Take()) Trees.Smash(tr, Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg); }
             }
-            if (!hitMe && LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position + Vector3.up, p) < big + 0.6f)
+            if (!hitMe && Core.Self && Vector3.Distance(LocalPlayer.Transform.position + Vector3.up, p) < big + 0.6f)
             {
                 hitMe = true;
                 Hit(Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg, 5, k is Chunk.Tree ? 30 : 24);
@@ -328,6 +328,8 @@ public static class Boulders
     // It breaks into pieces of what it was: stones, clods, splinters, a body that drops.
     public static void Burst(Vector3 at, Chunk k, float amount)
     {
+        // (Only something to see: a server skips it.)
+        if (Core.Ds) return;
         Prepare();
         Audio.Play(Audio.Thump, 1f, at);
         if (LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position, at) < 22) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.6f);
@@ -374,7 +376,7 @@ public static class Boulders
         Audio.Play(Audio.Thump, 1.4f, at);
         Audio.Play(Audio.Thunder, 0.5f, at);
         Burst(at, Chunk.Earth, 0.8f);
-        if (!LocalPlayer.Transform) return;
+        if (!Core.Self) return;
         var me = LocalPlayer.Transform.position;
         var d = Vector3.Distance(Core.Flat(me), Core.Flat(at));
         if (d < 45) LocalPlayer.CameraShakeRadius(me, 5, Mathf.Lerp(2f, 0.4f, d / 45));

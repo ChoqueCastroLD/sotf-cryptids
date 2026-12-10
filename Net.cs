@@ -20,7 +20,8 @@ public class Net : Packets.NetEvent
 
     public static bool Online => BoltNetwork.isRunning;
     public static bool Client => BoltNetwork.isClient;
-    public static ulong Me => Online && LocalPlayer.Transform && LocalPlayer.Transform.GetComponent<BoltEntity>() is { } e ? e.networkId.PackedValue : 0;
+    // (A dedicated server plays no one: 0, like no player at all.)
+    public static ulong Me => !Core.Ds && Online && LocalPlayer.Transform && LocalPlayer.Transform.GetComponent<BoltEntity>() is { } e ? e.networkId.PackedValue : 0;
 
     public static ulong IdOf(Component c) => c && c.GetComponent<BoltEntity>() is { } e && e.isAttached ? e.networkId.PackedValue : 0;
 
@@ -130,6 +131,7 @@ public class Net : Packets.NetEvent
 
     static void Run(Fx kind, ulong player, float arg)
     {
+        if (Core.Ds) { RunServer(kind, player, arg); return; }
         var mine = player == 0 || player == Me;
         var s = Slender.Local;
         var near = s != null && s.A ? 1 - Mathf.Clamp01(Vector3.Distance(LocalPlayer.Transform.position, s.Pos) / 150f) : 0.5f;
@@ -263,6 +265,36 @@ public class Net : Packets.NetEvent
         }
     }
 
+    // A dedicated server has no player, screen or sound: it only keeps what changes the world and the actor.
+    static void RunServer(Fx kind, ulong player, float arg)
+    {
+        var s = Slender.Local;
+        switch (kind)
+        {
+            case Cryptids.Fx.Death:
+                if (s != null && s.A) s.Crumble();
+                break;
+            case Cryptids.Fx.Downfall:
+                if (s != null) s.Fall = (byte)arg;
+                break;
+            case Cryptids.Fx.CopyDie:
+                Clones.Die((int)arg);
+                break;
+            case Cryptids.Fx.Merge:
+                Clones.EndOrb();
+                break;
+            case Cryptids.Fx.Fell:
+                Trees.Fell(Trees.Unpack(player), arg);
+                break;
+            case Cryptids.Fx.Ring:
+                Trees.Ring(Trees.Unpack(player), arg, 10);
+                break;
+            case Cryptids.Fx.RingFall:
+                Trees.EndRing(true, Trees.Unpack(player));
+                break;
+        }
+    }
+
     public static void SendCarry(ulong victim)
     {
         if (!Online || Client) return;
@@ -301,6 +333,7 @@ public class Net : Packets.NetEvent
     // Only what fits: a full pouch just takes nothing instead of flashing "can't carry" lines.
     static void AddCapped(int item, int count)
     {
+        if (Core.Ds) return;
         var inv = LocalPlayer.Inventory;
         if (!inv) return;
         var n = Mathf.Min(count, inv.GetMaxAmountOf(item) - inv.AmountOf(item, true, false));

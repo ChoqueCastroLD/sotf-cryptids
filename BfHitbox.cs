@@ -102,7 +102,7 @@ public sealed class BfHitbox
             if (b == null || !b.A || b.Hits == null || part >= b.Hits.Parts.Count) return;
             var at = b.Hits.Parts[part].t;
             var dir = d.Velocity;
-            if (dir.sqrMagnitude < 0.01f && TheForest.Utils.LocalPlayer.Transform) dir = at.position - TheForest.Utils.LocalPlayer.Transform.position;
+            if (dir.sqrMagnitude < 0.01f && Core.Self) dir = at.position - TheForest.Utils.LocalPlayer.Transform.position;
             dir = Core.Flat(dir).normalized;
             var dmg = Mathf.Max(d.OriginalRawDamage, d.RemainingRawDamage);
             var heavy = d.IsPowerAttack || d.ImpactType == ImpactType.Explosion || dmg >= 30;

@@ -239,7 +239,7 @@ public static class Ragdolls
                 for (var i = 0; i < n && smashed.Count == 0; i++)
                     if (Trees.TreeOf(Boulders.Near[i]) is { } tr && smashed.Add(tr.Pointer) && Trees.Thrown.Take()) Trees.Smash(tr, yaw);
             }
-            if (!hitMe && LocalPlayer.Transform && t > 0.15f && Vector3.Distance(LocalPlayer.Transform.position + Vector3.up, p) < 1.9f)
+            if (!hitMe && Core.Self && t > 0.15f && Vector3.Distance(LocalPlayer.Transform.position + Vector3.up, p) < 1.9f)
             {
                 hitMe = true;
                 Boulders.Hit(yaw, 5, 24);

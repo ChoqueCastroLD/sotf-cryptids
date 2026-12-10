@@ -2,9 +2,10 @@
   "id": "CryptidsOfTheForest",
   "name": "Cryptids of the Forest",
   "author": "sotf-mods.com",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "description": "Optional cryptid minibosses built on the game's own AI, animations and ragdolls. Take the note from the marked tree and the Slender Man starts to stalk you.",
   "loaderVersion": "0.8.6",
   "type": "Mod",
+  "platform": "Universal",
   "url": "https://sotf-mods.com/"
 }

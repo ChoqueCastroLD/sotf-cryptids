@@ -31,7 +31,8 @@ public static class Note
     public static float Distance = 999;
     public static Transform Root => _root ? _root.transform : null;
     public static PickUp Pick => _pick;
-    public static Vector3 PaperPos => _paperPos;
+    // (Fixed, so the host knows it before the note is built, and a server that builds none knows it too.)
+    public static Vector3 PaperPos => PaperAt;
 
     public static void Create()
     {

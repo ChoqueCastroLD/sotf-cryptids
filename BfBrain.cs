@@ -73,8 +73,8 @@ public static class BfBrain
         _chops = 0;
         _spawning = true;
         D.BfStage = BfStage.Fight;
-        var p = Core.PlayerById(by) ?? LocalPlayer.Transform;
-        var away = Core.Flat(BfLair.Pos - p.position);
+        var p = Core.PlayerById(by) ?? (Core.Ds ? Core.Nearest(BfLair.Pos, out _).t : LocalPlayer.Transform);
+        var away = p ? Core.Flat(BfLair.Pos - p.position) : Vector3.zero;
         BfNet.Fx(BfFx.LairFell, 0, away.sqrMagnitude > 0.01f ? Yaw(away) : Random.Range(0, 360f));
         BfNet.SnapshotNow();
         var g = ++_gen;
@@ -791,7 +791,7 @@ public static class BfBrain
         foreach (var a in VailActorManager.GetActiveActors().ToArray())
         {
             if (!a || a.IsDead() || a.TypeId is not (VailActorTypeId.Robby or VailActorTypeId.Virginia)) continue;
-            if (Vector3.Distance(a.transform.position, B.Pos) < r || LocalPlayer.Transform && Vector3.Distance(a.transform.position, LocalPlayer.Transform.position) < r) return a;
+            if (Vector3.Distance(a.transform.position, B.Pos) < r || Core.Self && Vector3.Distance(a.transform.position, LocalPlayer.Transform.position) < r) return a;
         }
         return null;
     }
@@ -923,7 +923,7 @@ public static class BfBrain
     static Vector3 Center()
     {
         var ps = Core.Players.Where(p => p.t && (B == null || Vector3.Distance(p.t.position, B.Pos) < 200)).ToList();
-        if (ps.Count == 0) return B != null ? B.Pos : LocalPlayer.Transform.position;
+        if (ps.Count == 0) return B != null ? B.Pos : Core.Self ? LocalPlayer.Transform.position : BfLair.Pos;
         var c = Vector3.zero;
         foreach (var p in ps) c += p.t.position;
         return c / ps.Count;

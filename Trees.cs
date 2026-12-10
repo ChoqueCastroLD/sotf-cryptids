@@ -171,7 +171,7 @@ public static class Trees
         yield return new WaitForSeconds(LandSecs);
         var at = p0 + dir * 6;
         Audio.Play(Audio.Thump, 1f, at);
-        if (LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position, at) < 25) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.9f);
+        if (Core.Self && Vector3.Distance(LocalPlayer.Transform.position, at) < 25) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.9f);
     }
 
     // One of our own copies goes over (the lair tree): it lies there for a long while, then sinks.
@@ -239,7 +239,7 @@ public static class Trees
             Core.Coro(Rise(go, i * 0.06f), () => Core.InGame && g == _gen).RunCoro();
         }
         Audio.Play(Audio.Thump, 1f, center);
-        if (LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position, center) < 30) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.8f);
+        if (Core.Self && Vector3.Distance(LocalPlayer.Transform.position, center) < 30) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.8f);
         // If the host's order to drop them never comes, they still fall.
         var gg = _gen;
         Core.Coro(RingTimeout(center), () => Core.InGame && gg == _gen).RunCoro();
@@ -311,7 +311,7 @@ public static class Trees
         }
         if (!go) { Restore(real); yield break; }
         Audio.Play(Audio.Thump, 1f, p0 + dir * 6);
-        if (LocalPlayer.Transform && Vector3.Distance(LocalPlayer.Transform.position, p0 + dir * 6) < 25) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.9f);
+        if (Core.Self && Vector3.Distance(LocalPlayer.Transform.position, p0 + dir * 6) < 25) LocalPlayer.CameraShakeRadius(LocalPlayer.Transform.position, 5, 0.9f);
         // A small bounce as the crown hits.
         for (var k = 0f; k < 1 && go; k += Time.deltaTime / 0.45f)
         {
