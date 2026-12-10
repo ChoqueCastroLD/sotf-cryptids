@@ -19,6 +19,7 @@ public class CryptidsMod : SonsMod, ICustomSaveable<Data>, IOnBeforeLoadSaveRece
         NoteItem.Register();
         SlenderHead.Register();
         Core.Boot();
+        Audio.Prepare();
     }
 
     // One command per action, no arguments: cryptids_slender_spawn, cryptids_slender_reset, ...

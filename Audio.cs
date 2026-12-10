@@ -109,31 +109,32 @@ public static class Audio
     {
         if (_ready) return;
         _ready = true;
-        Static = new Loop { S = Make(StaticWave(), true) };
+        var w = Prepare().Result;
+        Static = new Loop { S = Make(w[0], true) };
         // Distant groans under everything when he is near; a hollow wind while he hunts.
-        Drone = new Loop { S = Make(DroneWave(), true), Ev = "event:/ambient/caves/cave_distant_groans", Pitch = 0.7f, Gain = 1.4f };
-        Hunt = new Loop { S = Make(HuntWave(), true), Ev = "event:/ambient/caves/cave_wind_loop", Pitch = 0.8f, Gain = 1.2f };
+        Drone = new Loop { S = Make(w[1], true), Ev = "event:/ambient/caves/cave_distant_groans", Pitch = 0.7f, Gain = 1.4f };
+        Hunt = new Loop { S = Make(w[2], true), Ev = "event:/ambient/caves/cave_wind_loop", Pitch = 0.8f, Gain = 1.2f };
         // Him moving: a creeping rush of air, never the same twice.
         Sting = new Bank
         {
-            Takes = new[] { Make(StingWave(1f, 0), false), Make(StingWave(0.8f, 1), false), Make(StingWave(0.67f, 2), false) },
+            Takes = new[] { Make(w[3], false), Make(w[4], false), Make(w[5], false) },
             Events = new[] { "event:/mutants/foley/CreepyFoley/whooshes_creeps_fast", "event:/endgame/sfx_endgame/end_boss/whooshes_creeps", "event:/mutants/foley/CreepyFoley/whooshes_creeps_quiet" },
             Lo = 0.62f, Hi = 0.8f, Gain = 1.3f,
         };
         // His voice: the end boss's barks and rears, dragged down.
         Scream = new Bank
         {
-            Takes = new[] { Make(ScreamWave(0.7f), false), Make(ScreamWave(0.58f), false), Make(ScreamWave(0.5f), false) },
+            Takes = new[] { Make(w[6], false), Make(w[7], false), Make(w[8], false) },
             Events = new[] { "event:/endgame/sfx_endgame/end_boss/boss_barks", "event:/endgame/sfx_endgame/end_boss/boss_attack_rear", "event:/mutants/creepies/armsy/armsy_vox_grunt_aggressive" },
             Lo = 0.55f, Hi = 0.72f, Gain = 1.2f,
         };
         Thump = new Bank
         {
-            Takes = new[] { Make(ThumpWave(1f), false), Make(ThumpWave(0.8f), false) },
+            Takes = new[] { Make(w[9], false), Make(w[10], false) },
             Events = new[] { "event:/mutants/creepies/cowman/cowman_stomp_big", "event:/endgame/sfx_endgame/end_boss/boss_foot_large", "event:/mutants/creepies/Worm/worm_fleshpile_impact" },
             Lo = 0.7f, Hi = 0.9f,
         };
-        Thunder = new Bank { Takes = new[] { Make(ThunderWave(), false), Make(ThunderWave(), false) }, Events = new[] { "event:/ambient/rain/thunder" }, Lo = 0.85f, Hi = 1f, Gain = 1.5f };
+        Thunder = new Bank { Takes = new[] { Make(w[11], false), Make(w[12], false) }, Events = new[] { "event:/ambient/rain/thunder" }, Lo = 0.85f, Hi = 1f, Gain = 1.5f };
         // The big moments: the game's own horror stings.
         Horror = new Bank { Takes = Sting.Takes, Events = new[] { "event:/music/horror_sting", "event:/music/ambush" }, Lo = 0.85f, Hi = 0.95f };
         // The Bigfoot hurt: a short deep grunt.
@@ -205,9 +206,21 @@ public static class Audio
         return ch;
     }
 
-    static Sound Make(float[] wave, bool loop)
+    static System.Threading.Tasks.Task<byte[][]> _waves;
+
+    // The sounds are pure arithmetic, so they are synthesised on a worker thread while the title screen is up
+    // (same order, same seed, same sounds as before); entering the world only hands the finished bytes to FMOD.
+    public static System.Threading.Tasks.Task<byte[][]> Prepare() => _waves ??= System.Threading.Tasks.Task.Run(() => new[]
     {
-        var bytes = Wav(wave);
+        Wav(StaticWave()), Wav(DroneWave()), Wav(HuntWave()),
+        Wav(StingWave(1f, 0)), Wav(StingWave(0.8f, 1)), Wav(StingWave(0.67f, 2)),
+        Wav(ScreamWave(0.7f)), Wav(ScreamWave(0.58f)), Wav(ScreamWave(0.5f)),
+        Wav(ThumpWave(1f)), Wav(ThumpWave(0.8f)),
+        Wav(ThunderWave()), Wav(ThunderWave()),
+    });
+
+    static Sound Make(byte[] bytes, bool loop)
+    {
         var info = new CREATESOUNDEXINFO { cbsize = Marshal.SizeOf(typeof(CREATESOUNDEXINFO)), length = (uint)bytes.Length };
         var mode = MODE.OPENMEMORY | MODE.CREATESAMPLE | MODE._2D | (loop ? MODE.LOOP_NORMAL : MODE.LOOP_OFF);
         SoundTools.CoreSystem.Value.createSound(bytes, mode, ref info, out var s);
