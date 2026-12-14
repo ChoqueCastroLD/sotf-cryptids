@@ -76,10 +76,10 @@ public static class BfLair
         }
     }
 
-    // It goes over, and lies there until he is back in it.
+    // It goes over, and lies there until he is back in it. (Once: the effect and the snapshot can both ask.)
     public static void Fall(float yaw)
     {
-        if (!_tree) return;
+        if (!_tree || _fallen) return;
         _fallen = true;
         // Single player: a real cuttable tree goes over (the game's own fall and logs); online, the copy topples on every machine.
         _felled = Trees.Drop(_tree, yaw, 900, _cut);

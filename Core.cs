@@ -117,6 +117,7 @@ public static class Core
             Note.Create();
         }
         if (Host) Brain.Begin();
+        else Net.Hello();
     }
 
     // A server has no player to wait for, but the world it starts with has no ground for a while yet: what it puts back

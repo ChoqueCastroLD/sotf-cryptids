@@ -1,4 +1,7 @@
+using System.Collections;
 using Bolt;
+using HarmonyLib;
+using RedLoader;
 using Sons.Ai.Vail;
 using SonsSdk.Networking;
 using TheForest.Utils;
@@ -9,11 +12,18 @@ namespace Cryptids;
 
 // The host runs the Slender Man. Everyone else gets his state (stage, actor, pose) and one-off effects,
 // and tells the host what they do (take the note, search the body) and whether they are looking at him.
+//
+// A packet is one raw UDP datagram: it can be lost and is never sent again by itself. So a joining client says hello
+// (again every 2 s, 5 times at most) until both snapshots are in; the snapshot carries the last trophy and the last
+// felled tree, so a client that missed the moment still gets them; items given are sent again until acknowledged;
+// breaking free and going down are sent again a moment later.
 public class Net : Packets.NetEvent
 {
     public enum Req : byte { Note, Loot, Free, Knock }
 
-    const byte Snapshot = 1, Effect = 2, CarryMsg = 3, HangMsg = 4, VoiceMsg = 5, Give = 6, Request = 7, Seeing = 8;
+    const byte Snapshot = 1, Effect = 2, CarryMsg = 3, HangMsg = 4, VoiceMsg = 5, Give = 6, Request = 7, Seeing = 8, HelloMsg = 9, AckMsg = 10;
+    const int Hellos = 5, Resends = 8;
+    const float HelloAfter = 2, ResendAfter = 0.5f;
 
     public static readonly Net Event = new();
     public override string Id => "Cryptids_Net";
@@ -55,6 +65,11 @@ public class Net : Packets.NetEvent
         _lastFlags = 0;
         _lastId = 0;
         ClientWounds = _lastWounds = 0;
+        _hellos = Hellos;
+        _trophySeen = 0;
+        _felled.Clear();
+        _grants.Clear();
+        _got.Clear();
     }
 
     public static byte ClientWounds;
@@ -106,18 +121,179 @@ public class Net : Packets.NetEvent
         _lastStage = Core.D.Stage;
         _lastWounds = Wounds();
         _nextSnap = Time.time + (Core.D.Stage == Stage.Dormant ? 2f : 0.25f);
-        var p = Event.NewPacket(16, GlobalTargets.Others);
+        WriteSnapshot(Event.NewPacket(48, GlobalTargets.Others), id, flags);
+    }
+
+    // Host: the snapshot for one client only (the answer to its hello).
+    static void SnapshotTo(BoltConnection to) => WriteSnapshot(Event.NewPacket(48, to), Slender.Local != null && Slender.Local.A ? IdOf(Slender.Local.A) : 0, Flags());
+
+    static void WriteSnapshot(Packets.EventPacket p, ulong id, byte flags)
+    {
         p.Packet.WriteByte(Snapshot);
         p.Packet.WriteByte((byte)Core.D.Stage);
         p.Packet.WriteULong(id);
         p.Packet.WriteByte(flags);
-        p.Packet.WriteByte(_lastWounds);
+        p.Packet.WriteByte(Wounds());
+        // The last trophy and the last tree he felled, and how long ago (seconds; tenths for the tree).
+        p.Packet.WriteInt(_trophySeq);
+        WriteV(p.Packet, _trophyAt);
+        p.Packet.WriteByte(Age(_trophyTime, 1));
+        p.Packet.WriteULong(_fell);
+        p.Packet.WriteFloat(_fellYaw);
+        p.Packet.WriteByte(Age(_fellTime, 10));
         Event.Send(p);
+    }
+
+    static byte Age(float since, float perSecond) => (byte)Mathf.Clamp((Time.time - since) * perSecond, 0, 255);
+
+    // ---------------------------------------------------------------- trophy and felled trees
+
+    // Host: the last of each, for the snapshot.
+    static int _trophySeq;
+    static Vector3 _trophyAt;
+    static float _trophyTime = -999, _fellTime = -999;
+    static ulong _fell;
+    static float _fellYaw;
+    // Every machine: what was already done here, so a repeat (effect and snapshot both arriving) does nothing.
+    static int _trophySeen;
+    static readonly Dictionary<ulong, float> _felled = new();
+
+    static void Remember(Fx kind, ulong player, ref float arg)
+    {
+        if (kind == Cryptids.Fx.Trophy)
+        {
+            arg = ++_trophySeq;
+            _trophyAt = Slender.Local is { } s && s.A ? s.Pos : Vector3.zero;
+            _trophyTime = Time.time;
+        }
+        else if (kind == Cryptids.Fx.Fell)
+        {
+            _fell = player;
+            _fellYaw = arg;
+            _fellTime = Time.time;
+        }
+    }
+
+    static void Trophy(int seq, Vector3 at)
+    {
+        if (seq == _trophySeen) return;
+        _trophySeen = seq;
+        SlenderHead.Drop(at);
+    }
+
+    static void FellOnce(ulong tree, float yaw)
+    {
+        if (_felled.TryGetValue(tree, out var t) && Time.time - t < 60) return;
+        if (_felled.Count > 64) _felled.Clear();
+        _felled[tree] = Time.time;
+        Trees.Fell(Trees.Unpack(tree), yaw);
+    }
+
+    // ---------------------------------------------------------------- hello
+
+    static int _hellos = Hellos;
+    static bool _helloLoop;
+    static bool Greeted => _heard && BfNet.Heard;
+
+    // Client, on joining: ask for both snapshots now instead of waiting for the next ones, and again if they don't come.
+    public static void Hello()
+    {
+        if (!Client) return;
+        _hellos = 0;
+        SendHello();
+        if (!_helloLoop) HelloLoop().RunCoro();
+    }
+
+    static void SendHello()
+    {
+        _hellos++;
+        var p = Event.NewPacket(1, GlobalTargets.OnlyServer);
+        p.Packet.WriteByte(HelloMsg);
+        Event.Send(p);
+    }
+
+    static IEnumerator HelloLoop()
+    {
+        _helloLoop = true;
+        while (Client && Core.InGame && !Greeted)
+        {
+            yield return new WaitForSeconds(HelloAfter);
+            if (Greeted || !Client || !Core.InGame || _hellos >= Hellos) break;
+            if (!Try(SendHello)) break;
+        }
+        if (Client && Core.InGame && !Greeted) Core.Log("the host never answered the hello (does it have the mod?)");
+        _helloLoop = false;
+    }
+
+    static bool Try(Action a)
+    {
+        try { a(); return true; }
+        catch (Exception e) { Core.Err(e); return false; }
+    }
+
+    // A moment later, while still in the world.
+    static void Later(float secs, Action a) => Core.Coro(Wait(secs, a), () => Core.InGame).RunCoro();
+
+    static IEnumerator Wait(float secs, Action a)
+    {
+        yield return new WaitForSeconds(secs);
+        if (Online) a();
+    }
+
+    // ---------------------------------------------------------------- items given, until acknowledged
+
+    class Grant
+    {
+        public int Id, Tries;
+        public Action Send;
+    }
+
+    static readonly List<Grant> _grants = new();
+    static readonly HashSet<int> _got = new();
+    static int _nextGrant = Guid.NewGuid().GetHashCode() & 0xFFFFFF;
+    static bool _resending;
+
+    static void Keep(Action<int> send)
+    {
+        var g = new Grant { Id = ++_nextGrant == 0 ? ++_nextGrant : _nextGrant };
+        g.Send = () => send(g.Id);
+        g.Send();
+        _grants.Add(g);
+        if (!_resending) ResendLoop().RunCoro();
+    }
+
+    // Runs only while a grant waits for its answer.
+    static IEnumerator ResendLoop()
+    {
+        _resending = true;
+        while (Online && Core.InGame && _grants.Count > 0)
+        {
+            yield return new WaitForSeconds(ResendAfter);
+            for (var i = _grants.Count - 1; i >= 0; i--)
+            {
+                var g = _grants[i];
+                if (++g.Tries > Resends) { _grants.RemoveAt(i); Core.Log($"grant {g.Id} never acknowledged"); continue; }
+                if (!Try(g.Send)) _grants.RemoveAt(i);
+            }
+        }
+        _grants.Clear();
+        _resending = false;
+    }
+
+    // Client: a grant to me. Acknowledged every time; true only the first time.
+    static bool Fresh(int gid)
+    {
+        var p = Event.NewPacket(5, GlobalTargets.OnlyServer);
+        p.Packet.WriteByte(AckMsg);
+        p.Packet.WriteInt(gid);
+        Event.Send(p);
+        return _got.Add(gid);
     }
 
     // An effect for everyone (player 0) or for one player, played here too.
     public static void Fx(Fx kind, ulong player, float arg)
     {
+        if (!Client) Remember(kind, player, ref arg);
         // A broken effect must not take the host's AI down with it.
         try { Run(kind, player, arg); } catch (System.Exception e) { Core.Err(e); }
         if (!Online || Client) return;
@@ -217,7 +393,7 @@ public class Net : Packets.NetEvent
                 if (mine) Dread.Jumpscare(arg > 0.5f);
                 break;
             case Cryptids.Fx.Trophy:
-                if (s != null && s.A) SlenderHead.Drop(s.Pos);
+                if (s != null && s.A) Trophy((int)arg, s.Pos);
                 break;
             case Cryptids.Fx.Death:
                 if (s != null && s.A) { Lightning.Strike(s.Pos); s.Crumble(); }
@@ -253,7 +429,7 @@ public class Net : Packets.NetEvent
                 break;
             }
             case Cryptids.Fx.Fell:
-                Trees.Fell(Trees.Unpack(player), arg);
+                FellOnce(player, arg);
                 break;
             case Cryptids.Fx.Ring:
                 Trees.Ring(Trees.Unpack(player), arg, 10);
@@ -284,7 +460,7 @@ public class Net : Packets.NetEvent
                 Clones.EndOrb();
                 break;
             case Cryptids.Fx.Fell:
-                Trees.Fell(Trees.Unpack(player), arg);
+                FellOnce(player, arg);
                 break;
             case Cryptids.Fx.Ring:
                 Trees.Ring(Trees.Unpack(player), arg, 10);
@@ -343,17 +519,33 @@ public class Net : Packets.NetEvent
     public static void GiveTo(ulong player, int item, int count)
     {
         if (player == 0 || player == Me || !Online) { AddCapped(item, count); return; }
-        var p = Event.NewPacket(24, GlobalTargets.Others);
-        p.Packet.WriteByte(Give);
-        p.Packet.WriteULong(player);
-        p.Packet.WriteInt(item);
-        p.Packet.WriteInt(count);
-        Event.Send(p);
+        // Sent again until they say they have it; they never add the same one twice.
+        Keep(gid =>
+        {
+            var p = Event.NewPacket(28, GlobalTargets.Others);
+            p.Packet.WriteByte(Give);
+            p.Packet.WriteULong(player);
+            p.Packet.WriteInt(item);
+            p.Packet.WriteInt(count);
+            p.Packet.WriteInt(gid);
+            Event.Send(p);
+        });
     }
 
     public static void Ask(Req req)
     {
         if (!Client) { Handle(req, Me); return; }
+        SendAsk(req);
+        // Breaking free does the same however often it arrives: sent twice more so a lost one doesn't keep them held.
+        if (req == Req.Free)
+        {
+            Later(0.3f, () => SendAsk(req));
+            Later(0.6f, () => SendAsk(req));
+        }
+    }
+
+    static void SendAsk(Req req)
+    {
         var p = Event.NewPacket(4, GlobalTargets.OnlyServer);
         p.Packet.WriteByte(Request);
         p.Packet.WriteByte((byte)req);
@@ -363,6 +555,13 @@ public class Net : Packets.NetEvent
     public static void SendDown(bool on)
     {
         if (!Client) return;
+        SendDownNow(on);
+        // Once more a moment later, as it is by then: a lost one would leave the host thinking it wrong.
+        Later(0.3f, () => SendDownNow(Dread.Down));
+    }
+
+    static void SendDownNow(bool on)
+    {
         var p = Event.NewPacket(4, GlobalTargets.OnlyServer);
         p.Packet.WriteByte(Seeing);
         p.Packet.WriteByte((byte)(on ? 3 : 2));
@@ -401,7 +600,31 @@ public class Net : Packets.NetEvent
                 Slender.NetId = packet.ReadULong();
                 ClientFlags = packet.ReadByte();
                 ClientWounds = packet.ReadByte();
+                var trophy = packet.ReadInt();
+                var trophyAt = ReadV(packet);
+                var trophyAge = packet.ReadByte();
+                var fell = packet.ReadULong();
+                var fellYaw = packet.ReadFloat();
+                var fellAge = packet.ReadByte();
                 Slender.ClientTick();
+                // Missed the moment: a fresh trophy still drops, a tree still coming down still falls. Older ones are past.
+                if (trophy != 0 && trophy != _trophySeen)
+                {
+                    if (trophyAge < 30) Trophy(trophy, trophyAt);
+                    else _trophySeen = trophy;
+                }
+                if (fell != 0 && fellAge < 30) FellOnce(fell, fellYaw);
+                break;
+            }
+            case HelloMsg when !Client:
+                if (from == null) break;
+                SnapshotTo(from);
+                BfNet.SnapshotTo(from);
+                break;
+            case AckMsg when !Client:
+            {
+                var gid = packet.ReadInt();
+                _grants.RemoveAll(g => g.Id == gid);
                 break;
             }
             case Effect when Client:
@@ -432,12 +655,13 @@ public class Net : Packets.NetEvent
                 PlayVoice(a, packet.ReadString());
                 break;
             }
-            case Give:
+            case Give when Client:
             {
                 var to = packet.ReadULong();
                 var item = packet.ReadInt();
                 var count = packet.ReadInt();
-                if (to == Me && LocalPlayer.Inventory) AddCapped(item, count);
+                var gid = packet.ReadInt();
+                if (to == Me && to != 0 && LocalPlayer.Inventory && Fresh(gid)) AddCapped(item, count);
                 break;
             }
             case Request when !Client:
@@ -475,4 +699,13 @@ public class Net : Packets.NetEvent
     }
 
     static Vector3 ReadV(UdpPacket r) => new(r.ReadFloat(), r.ReadFloat(), r.ReadFloat());
+}
+
+// Bolt reports some SonsSdk packets as lost (they are raw, so Bolt never gets its own record of them) and then throws a
+// NullReferenceException in EventChannel.Lost for each, with a stack trace in the log. The lost "packet" Bolt gets
+// for them is null; skip those. Bolt's own packets go through unchanged. Several mods patching this is harmless.
+[HarmonyPatch(typeof(BoltConnection), "PacketLost")]
+static class SdkPacketLostFix
+{
+    static bool Prefix(Bolt.Packet packet) => packet != null;
 }

@@ -32,10 +32,15 @@ public class BfNet : Packets.NetEvent
     static float _nextSnap;
     static ulong _lastId, _lastHeld, _lastHeldActor;
     static BfStage _lastStage;
+    // Host: which way the lair tree went over, sent in every snapshot so a client that missed it still sees it fall.
+    static float _lairYaw;
+    // Client: a snapshot came (the hello is answered).
+    public static bool Heard { get; private set; }
 
     public static void Clear()
     {
         _stage = BfStage.Dormant;
+        Heard = false;
         _held = _heldActor = _recentHeld = 0;
         Bigfoot.NetId = 0;
         _lastId = _lastHeld = _lastHeldActor = 0;
@@ -68,13 +73,26 @@ public class BfNet : Packets.NetEvent
         _lastHeldActor = b != null && b.HeldActor ? Net.IdOf(b.HeldActor) : 0;
         _lastStage = Core.D.BfStage;
         _nextSnap = Time.time + (_lastStage == BfStage.Fight ? 0.5f : 3f);
-        var p = Event.NewPacket(32, GlobalTargets.Others);
+        Write(Event.NewPacket(40, GlobalTargets.Others), _lastStage, _lastId, _lastHeld, _lastHeldActor);
+    }
+
+    // Host: the snapshot for one client only (the answer to its hello).
+    public static void SnapshotTo(BoltConnection to)
+    {
+        if (!Net.Online || Net.Client || to == null) return;
+        var b = Bigfoot.Local;
+        Write(Event.NewPacket(40, to), Core.D.BfStage, b != null && b.A ? Net.IdOf(b.A) : 0, b?.HeldPlayer ?? 0, b != null && b.HeldActor ? Net.IdOf(b.HeldActor) : 0);
+    }
+
+    static void Write(Packets.EventPacket p, BfStage stage, ulong id, ulong held, ulong heldActor)
+    {
         p.Packet.WriteByte(Snapshot);
-        p.Packet.WriteByte((byte)_lastStage);
-        p.Packet.WriteULong(_lastId);
-        p.Packet.WriteULong(_lastHeld);
-        p.Packet.WriteULong(_lastHeldActor);
+        p.Packet.WriteByte((byte)stage);
+        p.Packet.WriteULong(id);
+        p.Packet.WriteULong(held);
+        p.Packet.WriteULong(heldActor);
         p.Packet.WriteByte((byte)BfModel.WoundCount);
+        p.Packet.WriteFloat(_lairYaw);
         Event.Send(p);
     }
 
@@ -105,6 +123,7 @@ public class BfNet : Packets.NetEvent
 
     public static void Fx(BfFx kind, ulong player, float arg)
     {
+        if (kind == BfFx.LairFell && !Net.Client) _lairYaw = arg;
         try { Run(kind, player, arg); } catch (Exception e) { Core.Err(e); }
         if (!Net.Online || Net.Client) return;
         var p = Event.NewPacket(16, GlobalTargets.Others);
@@ -284,7 +303,11 @@ public class BfNet : Packets.NetEvent
                 _heldActor = packet.ReadULong();
                 if (_heldActor != 0) _recentHeld = _heldActor;
                 BfModel.Bleed(packet.ReadByte());
+                var lairYaw = packet.ReadFloat();
+                Heard = true;
                 ClientTick();
+                // He is out: a lair tree still standing here missed its fall (the effect got lost). It goes over now.
+                if (_stage != BfStage.Dormant) BfLair.Fall(lairYaw);
                 break;
             case Effect when Net.Client:
             {
